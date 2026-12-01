@@ -57,7 +57,7 @@ export default function Home() {
   }, [grid]);
   const weeks = useMemo(() => chunkWeeks(grid), [grid]);
   // 주마다 막대 3줄 + "+N" 줄. 화면이 작아도 달력과 일정 목록이 함께 스크롤되므로 높이는 고정
-  const maxLanes = 3;
+  const maxLanes = 2; // 달력 높이를 줄여 아래 일정 목록이 위로 올라오게 (이전 3)
   const weekH = NUM_H + maxLanes * LANE_H + MORE_H;
   const occ = useMemo(() => expand(shown, grid[0], new Date(grid[41].getTime() + 86400000)), [shown, grid]);
   const weekSegs = useMemo(() => weeks.map((w) => layoutWeek(occ, w[0])), [weeks, occ]);
@@ -135,6 +135,7 @@ export default function Home() {
   const goToday = () => { setCursor(new Date(now.getFullYear(), now.getMonth(), 1)); setSel(now); };
   const tap = () => Haptics.selectionAsync().catch(() => {});
   const isThisMonth = cursor.getFullYear() === now.getFullYear() && cursor.getMonth() === now.getMonth();
+  const atToday = isThisMonth && sameDay(sel, now);
 
   return (
     <View ref={rootRef} style={[s.root, { paddingTop: insets.top }]} {...pan.panHandlers}>
@@ -149,12 +150,11 @@ export default function Home() {
         <View style={s.headerRight}>
           <IconBtn s={s} t={t} name="chevron-back" onPress={() => move(-1)} label="이전 달" />
           <IconBtn s={s} t={t} name="chevron-forward" onPress={() => move(1)} label="다음 달" />
-          {!(isThisMonth && sameDay(sel, now)) && (
-            <Pressable style={s.todayBtn} onPress={goToday} accessibilityRole="button" accessibilityLabel="오늘로 이동">
-              <Text style={s.todayT}>오늘</Text>
-            </Pressable>
-          )}
-          <IconBtn s={s} t={t} name="settings-outline" onPress={() => router.push('/settings')} label="설정" />
+          {/* 자리는 항상 차지한다: 달을 넘길 때 버튼이 생겼다 사라지며 ‹ › 위치가 밀리지 않게 (오늘이면 투명·터치 불가) */}
+          <Pressable style={[s.todayBtn, atToday && { opacity: 0 }]} onPress={goToday} disabled={atToday} accessibilityRole="button" accessibilityLabel="오늘로 이동"
+            accessibilityElementsHidden={atToday} importantForAccessibility={atToday ? 'no-hide-descendants' : 'auto'}>
+            <Text style={s.todayT}>오늘</Text>
+          </Pressable>
         </View>
       </View>
 
@@ -248,6 +248,14 @@ export default function Home() {
       <JumpSheet visible={jumpOpen} cursor={cursor} events={shown} profiles={state.profiles} onClose={() => setJumpOpen(false)} onJump={jumpTo} />
 
       <Pressable
+        style={[s.settingsFab, { bottom: insets.bottom + 20 }]}
+        onPress={() => router.push('/settings')}
+        accessibilityRole="button" accessibilityLabel="설정"
+      >
+        <Ionicons name="settings-outline" size={24} color={t.text} />
+      </Pressable>
+
+      <Pressable
         style={[s.fab, { bottom: insets.bottom + 20 }]}
         onPress={() => router.push({ pathname: '/event/[id]', params: { id: 'new', date: sel.toISOString() } })}
         accessibilityRole="button" accessibilityLabel="일정 추가"
@@ -314,5 +322,6 @@ const styles = (t: Theme) => StyleSheet.create({
   metaT: { fontSize: 12, color: t.sub, marginRight: 4, flexShrink: 1 },
   ghost: { position: 'absolute', left: 0, top: 0, width: 140, height: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: R.md, borderLeftWidth: 5, backgroundColor: t.card, boxShadow: t.fabShadow, opacity: 0.95, zIndex: 50, elevation: 8 },
   ghostT: { fontSize: 14, fontWeight: '700', color: t.text },
+  settingsFab: { position: 'absolute', left: 20, width: 48, height: 48, borderRadius: 24, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center', boxShadow: t.fabShadow },
   fab: { position: 'absolute', right: 20, width: 58, height: 58, borderRadius: 29, backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', boxShadow: t.fabShadow },
 });

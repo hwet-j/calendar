@@ -2,7 +2,7 @@ import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import Constants from 'expo-constants';
 import React, { useMemo, useState } from 'react';
-import { Alert, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, Linking, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { R, Theme, useTheme } from '../components/theme';
@@ -11,6 +11,7 @@ import { ThemePicker } from '../components/ThemePicker';
 import * as G from '../lib/google';
 import { pickAndImport, shareEvents } from '../lib/share';
 import { uid, useStore } from '../lib/store';
+import { RELEASES_PAGE, fetchLatestApk, hasNewer, ownBuildNumber, type LatestApk } from '../lib/update';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -27,6 +28,8 @@ export default function Settings() {
   const insets = useSafeAreaInsets();
   const { state, shown, setGoogle, replaceEvents, importEvents, setShowLunar, setTheme } = useStore();
   const [busy, setBusy] = useState(false);
+  const [upd, setUpd] = useState<LatestApk | null>(null);
+  const [updFail, setUpdFail] = useState(false);
   const discovery = AuthSession.useAutoDiscovery('https://accounts.google.com');
   // 설치형 클라이언트는 "com.googleusercontent.apps.<id>:/oauthredirect" 형태의 역방향 스킴 사용
   const redirectUri = CLIENT_ID && Platform.OS !== 'web'
@@ -123,6 +126,17 @@ export default function Settings() {
         <Row icon="apps-outline" label="홈 위젯" last right={<Text style={st.val}>{Platform.OS === 'android' ? '길게 눌러 추가' : 'iOS 준비 중'}</Text>} />
       </Section>
       <Text style={st.note}>안드로이드: 홈 화면을 길게 누르고 위젯에서 "오늘의 일정"을 추가하세요. 홈에서 선택한 프로필(또는 전체)이 그대로 표시돼요.</Text>
+
+      <Section title="📲 앱 업데이트">
+        <Row icon="information-circle-outline" label="설치된 빌드" right={<Text style={st.val}>{ownBuildNumber() > 0 ? `#${ownBuildNumber()}` : '확인 불가'}</Text>} />
+        <Row icon="refresh-outline" label="새 버전 확인"
+          onPress={async () => { setUpdFail(false); const l = await fetchLatestApk(); if (l) setUpd(l); else setUpdFail(true); }}
+          right={<Text style={st.val}>{updFail ? '확인 실패' : upd ? (hasNewer(ownBuildNumber(), upd) ? `새 버전 #${upd.n}` : `최신 #${upd.n}`) : '눌러서 확인'}</Text>} />
+        <Row icon="download-outline" label="⬇️ 최신 APK 받기" last
+          onPress={() => Linking.openURL(upd?.apkUrl ?? upd?.page ?? RELEASES_PAGE).catch(() => Alert.alert('열 수 없어요', '브라우저에서 GitHub 릴리스 페이지를 열어 주세요.'))}
+          right={<Ionicons name="chevron-forward" size={18} color={t.faint} />} />
+      </Section>
+      <Text style={st.note}>받은 APK 를 열어 설치하면 데이터는 그대로 유지돼요. 처음엔 설정에서 브라우저의 출처를 알 수 없는 앱 설치를 허용해야 해요.</Text>
 
       <Text style={[st.note, { textAlign: 'center' }]}>v{Constants.expoConfig?.version}</Text>
     </ScrollView>

@@ -1,4 +1,4 @@
-import { hasNewer, latestApk } from '../../src/lib/update';
+import { hasNewer, latestApk } from '../src/lib/update';
 
 const rel = (n: number, over: Record<string, unknown> = {}) => ({ tag_name: `apk-${n}`, html_url: `https://github.com/hwet-j/calendar/releases/tag/apk-${n}`, published_at: '2026-12-02T00:00:00Z', draft: false, assets: [{ name: `app-${n}.apk`, browser_download_url: `https://github.com/hwet-j/calendar/releases/download/apk-${n}/app-${n}.apk` }], ...over });
 

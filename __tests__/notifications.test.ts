@@ -46,3 +46,10 @@ test('종일 일정 알림은 해당 날 오전 9시 기준 (자정이 아님)',
   const at: Date = scheduled[0].trigger.date;
   expect([at.getMonth(), at.getDate(), at.getHours(), at.getMinutes()]).toEqual([10, 27, 9, 0]);
 });
+
+test('예약 범위 밖 알림이 있으면 그 하루 전에 앱을 열어 달라고 알린다', async () => {
+  const far = new Date(2027, 2, 10, 12);
+  await expect(rescheduleAll([ev('near', '가까운'), ev('far', '먼 일정', { start: far.toISOString(), end: far.toISOString() })], now)).resolves.toBe(1);
+  expect(scheduled.map((s) => s.content.title)).toEqual(['가까운', '일정 알림을 이어서 예약해 주세요']);
+  expect(scheduled[1].trigger.date).toEqual(new Date(2027, 2, 9, 11, 50));
+});

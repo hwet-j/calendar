@@ -5,6 +5,8 @@ import type { CalEvent, Occurrence } from './types';
 
 const HORIZON_DAYS = 45;
 const MAX_SCHEDULED = 60; // iOS는 앱당 예약 64개 제한
+const LOOKAHEAD_DAYS = 400; // 예약하지 못한 알림이 있는지 살펴보는 범위 (매년 반복 포함)
+const DAY = 86400000;
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -49,12 +51,13 @@ async function doReschedule(events: CalEvent[], now: Date, superseded: () => boo
   if (!(await ensurePermission())) return 0;
   if (superseded()) return 0;
   await Notifications.cancelAllScheduledNotificationsAsync();
-  const to = new Date(now.getTime() + HORIZON_DAYS * 86400000);
-  const upcoming = expand(events.filter((e) => e.reminderMinutes !== undefined), now, to)
+  const to = new Date(now.getTime() + LOOKAHEAD_DAYS * DAY);
+  const all = expand(events.filter((e) => e.reminderMinutes !== undefined), now, to)
     .map((o) => ({ o, at: new Date(baseTime(o).getTime() - (o.event.reminderMinutes ?? 0) * 60000) }))
     .filter((x) => x.at > now)
-    .sort((a, b) => a.at.getTime() - b.at.getTime())
-    .slice(0, MAX_SCHEDULED);
+    .sort((a, b) => a.at.getTime() - b.at.getTime());
+  const horizon = now.getTime() + HORIZON_DAYS * DAY;
+  const upcoming = all.filter((x) => x.at.getTime() <= horizon).slice(0, MAX_SCHEDULED);
   let n = 0;
   for (const { o, at } of upcoming) {
     if (superseded()) break; // 더 새로운 요청이 이어서 처리함
@@ -67,6 +70,17 @@ async function doReschedule(events: CalEvent[], now: Date, superseded: () => boo
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: 'reminders' },
     });
     n++;
+  }
+  // 예약은 앱을 열 때만 채워진다. 아직 예약하지 못한 알림이 있으면 그 하루 전에 앱을 열어 달라고 알린다
+  const missed = all[upcoming.length];
+  if (missed && !superseded()) {
+    const warnAt = new Date(missed.at.getTime() - DAY);
+    if (warnAt > now) {
+      await Notifications.scheduleNotificationAsync({
+        content: { title: '일정 알림을 이어서 예약해 주세요', body: '캘린더를 한 번 열면 다음 일정 알림이 예약돼요.', data: {} },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: warnAt, channelId: 'reminders' },
+      });
+    }
   }
   return n;
 }

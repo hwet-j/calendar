@@ -149,7 +149,15 @@ function EventForm() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Stack.Screen options={{ title: existing ? '일정 수정' : '새 일정' }} />
+      <Stack.Screen options={{
+        title: existing ? '일정 수정' : '새 일정',
+        // 긴 화면을 내리지 않고도 저장할 수 있게 위에도 둔다
+        headerRight: () => (
+          <Pressable onPress={save} disabled={saving} hitSlop={12} accessibilityRole="button" accessibilityLabel="위쪽 저장">
+            <Text style={{ color: t.primary, fontWeight: '800', fontSize: 16 }}>{saving ? '저장 중…' : '저장'}</Text>
+          </Pressable>
+        ),
+      }} />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 18, paddingBottom: insets.bottom + 24 }} keyboardShouldPersistTaps="handled">
         <TextInput style={s.title} placeholder="일정 제목" placeholderTextColor={t.faint} value={ev.title}
           onChangeText={(title) => set({ title })} autoFocus={!existing} returnKeyType="done" accessibilityLabel="일정 제목" />

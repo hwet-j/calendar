@@ -19,13 +19,7 @@ const REMINDERS: [number | undefined, string][] = [[undefined, '없음'], [0, '�
 
 type PickerState = null | { which: 'start' | 'end'; mode: 'date' | 'time' | 'datetime' };
 
-/** 앱 바로가기·위젯으로 바로 들어오면 저장 데이터를 읽기 전일 수 있다. 다 읽은 뒤에 화면을 만든다 (프로필·기존 일정이 어긋나지 않게) */
 export default function EventScreen() {
-  const { ready } = useStore();
-  return ready ? <EventForm /> : null;
-}
-
-function EventForm() {
   const { ready } = useStore();
   // 저장소 로딩 전에 폼 상태를 만들면 기존 일정이 비어 보이므로 로딩이 끝난 뒤에 렌더
   return ready ? <EventForm /> : null;

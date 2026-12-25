@@ -35,6 +35,10 @@ export interface CalEvent {
   googleId?: string;
   /** 구글에 아직 반영되지 못한 로컬 변경이 있음 (다음 동기화 때 먼저 올림, 구글 버전으로 덮어쓰지 않음) */
   pendingSync?: boolean;
+  /** 구글·ICS 에서 온 원래 반복 규칙(RRULE 줄들). 간격·종료일·요일을 지키기 위해 그대로 보관한다. 없으면 repeat 대로 끝없이 반복 */
+  recurrence?: string[];
+  /** 반복에서 빠진 회차의 원래 시작 시각(ISO). 구글에서 한 회차만 지우거나 옮긴 경우 */
+  skip?: string[];
   updatedAt: string;
 }
 

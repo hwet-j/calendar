@@ -10,6 +10,7 @@ import { Button, Row, Section } from '../components/ui';
 import { ThemePicker } from '../components/ThemePicker';
 import * as G from '../lib/google';
 import { pickAndImport, shareEvents } from '../lib/share';
+import { syncOnce } from '../lib/sync';
 import { uid, useStore } from '../lib/store';
 import { RELEASES_PAGE, fetchLatestApk, hasNewer, ownBuildNumber, type LatestApk } from '../lib/update';
 
@@ -26,7 +27,7 @@ export default function Settings() {
   const t = useTheme();
   const st = useMemo(() => styles(t), [t]);
   const insets = useSafeAreaInsets();
-  const { state, shown, setGoogle, replaceEvents, importEvents, setShowLunar, setTheme } = useStore();
+  const { state, shown, setGoogle, updateEvents, importEvents, setShowLunar, setTheme } = useStore();
   const [busy, setBusy] = useState(false);
   const [upd, setUpd] = useState<LatestApk | null>(null);
   const [updFail, setUpdFail] = useState(false);
@@ -42,6 +43,7 @@ export default function Settings() {
 
   const connect = async () => {
     if (!CLIENT_ID) return Alert.alert('구글 클라이언트 ID가 필요해요', 'README의 "구글 연동 설정"을 따라 EXPO_PUBLIC_GOOGLE_CLIENT_ID_* 를 설정해 주세요.');
+    try {
     const res = await promptAsync();
     if (res.type !== 'success' || !discovery || !request?.codeVerifier) return;
     const tok = await AuthSession.exchangeCodeAsync(
@@ -51,38 +53,48 @@ export default function Settings() {
     await G.saveToken({ accessToken: tok.accessToken, refreshToken: tok.refreshToken, expiresAt: Date.now() + (tok.expiresIn ?? 3600) * 1000 });
     const info = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: `Bearer ${tok.accessToken}` } }).then((r) => r.json()).catch(() => ({}));
     setGoogle({ connected: true, email: info.email });
+    } catch (e) { Alert.alert('구글에 연결하지 못했어요', e instanceof Error ? e.message : String(e)); }
   };
 
   const sync = async () => {
     setBusy(true);
     try {
-      const token = await G.freshAccessToken();
-      if (!token) { setGoogle({ connected: false }); return Alert.alert('다시 로그인해 주세요'); }
-      // 1) 구글에 없거나(신규) 구글에 반영 못 한(수정) 로컬 일정을 먼저 올리고  2) 구글 일정을 가져와 병합
-      const local = [...state.events];
-      let failed = 0;
-      const problems: string[] = [];
-      for (let i = 0; i < local.length; i++) {
-        if (local[i].googleId && !local[i].pendingSync) continue;
-        try {
-          const r = await G.pushEvent(token, local[i]);
-          local[i] = { ...local[i], googleId: r.id, pendingSync: r.problems.length > 0 };
-          if (r.problems.length) { failed++; problems.push(`${local[i].title}: ${r.problems.join(', ')}`); }
-        } catch { failed++; local[i] = { ...local[i], pendingSync: true }; }
-      }
-      const profileId = state.activeProfileId ?? state.profiles[0].id;
-      const range = G.pullRange();
-      const pulled = await G.pullEvents(token, profileId, uid, local, range);
-      replaceEvents(G.mergePulled(local, pulled, range));
+      const t0 = await G.accessToken();
+      if (t0 === 'offline') return Alert.alert('구글에 연결하지 못했어요', '인터넷 연결을 확인하고 다시 눌러 주세요.');
+      if (t0 === 'expired') { setGoogle({ ...state.google, connected: false }); return Alert.alert('다시 로그인해 주세요'); }
+      const r = await syncOnce(t0.token, state, updateEvents, uid);
+      if (!r) return Alert.alert('이미 동기화하고 있어요', '잠시 뒤에 확인해 주세요.');
+      const { failed, problems, pulled } = r;
       setGoogle({ ...state.google, connected: true, lastSync: new Date().toISOString() });
-      Alert.alert(failed ? '일부만 동기화됐어요' : '동기화 완료', failed ? `구글에 완전히 반영하지 못한 일정이 ${failed}개 있어요. 기기에는 그대로 남아 있고 다음 동기화 때 다시 시도해요.${problems.length ? '\n\n' + problems.slice(0, 3).join('\n') : ''}` : `구글 일정 ${pulled.length}개를 반영했어요.`);
+      Alert.alert(failed ? '일부만 동기화됐어요' : '동기화 완료', failed ? `구글에 완전히 반영하지 못한 일정이 ${failed}개 있어요. 기기에는 그대로 남아 있고 다음 동기화 때 다시 시도해요.${problems.length ? '\n\n' + problems.slice(0, 3).join('\n') : ''}` : `구글 일정 ${pulled}개를 반영했어요.`);
     } catch (e) { Alert.alert('동기화 실패', String(e)); } finally { setBusy(false); }
   };
 
   const disconnect = async () => { await G.saveToken(null); setGoogle({ connected: false }); };
   const doImport = async () => {
-    const list = await pickAndImport(state.activeProfileId ?? state.profiles[0].id);
-    if (list.length) { importEvents(list); Alert.alert(`${list.length}개 일정을 가져왔어요`); }
+    try {
+      const all = await pickAndImport(state.activeProfileId ?? state.profiles[0].id);
+      if (!all) return;
+      // 같은 파일을 다시 가져와도 두 번 생기지 않게: 제목과 시작이 같으면 건너뛴다
+      const key = (e: { title: string; start: string }) => `${e.title}|${e.start}`;
+      const have = new Set(state.events.map(key));
+      const list = all.filter((e) => !have.has(key(e)));
+      if (list.length) importEvents(list);
+      const dup = all.length - list.length;
+      Alert.alert(list.length ? `${list.length}개 일정을 가져왔어요` : '새로 가져온 일정이 없어요', dup ? `이미 있는 일정 ${dup}개는 건너뛰었어요.` : list.length ? undefined : '파일에서 일정을 찾지 못했어요. .ics 파일인지 확인해 주세요.');
+    } catch (e) { Alert.alert('파일을 읽지 못했어요', e instanceof Error ? e.message : String(e)); }
+  };
+
+  const checkUpdate = async () => {
+    setUpdFail(false);
+    const l = await fetchLatestApk();
+    if (!l) { setUpdFail(true); return Alert.alert('확인하지 못했어요', '인터넷 연결을 확인하고 다시 눌러 주세요.'); }
+    setUpd(l);
+    if (!hasNewer(ownBuildNumber(), l)) return Alert.alert('최신 버전이에요', `최신 빌드 #${l.n}`);
+    Alert.alert('새 버전이 있어요', `빌드 #${l.n} 을 받을 수 있어요.`, [
+      { text: '나중에', style: 'cancel' },
+      { text: 'APK 받기', onPress: () => { Linking.openURL(l.apkUrl ?? l.page ?? RELEASES_PAGE).catch(() => {}); } },
+    ]);
   };
 
   const connected = state.google.connected;
@@ -116,7 +128,7 @@ export default function Settings() {
       </Section>
 
       <Section title="일정 공유">
-        <Row icon="share-outline" label={`현재 보기 내보내기 (${shown.length}개)`} onPress={() => shareEvents(shown)} right={<Ionicons name="chevron-forward" size={18} color={t.faint} />} />
+        <Row icon="share-outline" label={`현재 보기 내보내기 (${shown.length}개)`} onPress={() => shareEvents(shown).catch((e) => Alert.alert('내보내지 못했어요', String(e)))} right={<Ionicons name="chevron-forward" size={18} color={t.faint} />} />
         <Row icon="download-outline" label=".ics 파일 가져오기" onPress={doImport} last right={<Ionicons name="chevron-forward" size={18} color={t.faint} />} />
       </Section>
       <Text style={st.note}>일정 상세에서 친구 이메일을 추가하면, 구글 연결 시 구글 캘린더가 초대를 보내 공유돼요. 내보낸 .ics 파일은 메신저·메일로 보내면 받는 사람이 자기 캘린더로 열 수 있어요.</Text>
@@ -130,7 +142,7 @@ export default function Settings() {
       <Section title="📲 앱 업데이트">
         <Row icon="information-circle-outline" label="설치된 빌드" right={<Text style={st.val}>{ownBuildNumber() > 0 ? `#${ownBuildNumber()}` : '확인 불가'}</Text>} />
         <Row icon="refresh-outline" label="새 버전 확인"
-          onPress={async () => { setUpdFail(false); const l = await fetchLatestApk(); if (l) setUpd(l); else setUpdFail(true); }}
+          onPress={checkUpdate}
           right={<Text style={st.val}>{updFail ? '확인 실패' : upd ? (hasNewer(ownBuildNumber(), upd) ? `새 버전 #${upd.n}` : `최신 #${upd.n}`) : '눌러서 확인'}</Text>} />
         <Row icon="download-outline" label="⬇️ 최신 APK 받기" last
           onPress={() => Linking.openURL(upd?.apkUrl ?? upd?.page ?? RELEASES_PAGE).catch(() => Alert.alert('열 수 없어요', '브라우저에서 GitHub 릴리스 페이지를 열어 주세요.'))}

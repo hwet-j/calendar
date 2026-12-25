@@ -1,12 +1,13 @@
 import { lunarYearlyStarts } from './dates';
+import { parseRule } from './rrule';
 import type { CalEvent, Repeat } from './types';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const utc = (d: Date) =>
   `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
 const dateOnly = (d: Date) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
-const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
-const unesc = (s: string) => s.replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1');
+const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+const unesc = (s: string) => s.replace(/\\([nN,;\\])/g, (_, c: string) => (c === 'n' || c === 'N' ? '\n' : c));
 const RRULE: Record<Repeat, string | null> = {
   none: null, daily: 'FREQ=DAILY', weekly: 'FREQ=WEEKLY', monthly: 'FREQ=MONTHLY', yearly: 'FREQ=YEARLY',
 };
@@ -30,8 +31,11 @@ export function toICS(events: CalEvent[]): string {
         lines.push(e.allDay ? `RDATE;VALUE=DATE:${starts.map(dateOnly).join(',')}` : `RDATE:${starts.map(utc).join(',')}`);
       lines.push(`X-LUNAR:${e.lunar.month},${e.lunar.day},${e.lunar.leap ? 1 : 0}`);
     } else {
+      const own = parseRule(e.recurrence)?.freq === e.repeat ? e.recurrence! : null;
       const r = RRULE[e.repeat];
-      if (r) lines.push(`RRULE:${r}`);
+      if (own) lines.push(...own);
+      else if (r) lines.push(`RRULE:${r}`);
+      if (own && e.skip?.length) lines.push(e.allDay ? `EXDATE;VALUE=DATE:${e.skip.map((x) => dateOnly(new Date(x))).join(',')}` : `EXDATE:${e.skip.map((x) => utc(new Date(x))).join(',')}`);
     }
     if (e.reminderMinutes !== undefined)
       lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER:-PT${e.reminderMinutes}M`, `DESCRIPTION:${esc(e.title)}`, 'END:VALARM');
@@ -70,6 +74,8 @@ export function fromICS(text: string, profileId: string, newId: () => string): C
           location: cur.LOCATION ? unesc(cur.LOCATION) : undefined,
           notes: cur.DESCRIPTION ? unesc(cur.DESCRIPTION) : undefined,
           repeat: (lm ? 'yearly' : f ? f.toLowerCase() : 'none') as Repeat, reminderMinutes: alarm,
+          recurrence: !lm && f ? [`RRULE:${cur.RRULE}`] : undefined,
+          skip: !lm && f && cur.EXDATE ? cur.EXDATE.split(',').map((x) => parseDate(x).d).filter((d) => !isNaN(d.getTime())).map((d) => d.toISOString()) : undefined,
           color: /^#[0-9a-f]{6}$/i.test(cur['X-COLOR'] ?? '') ? cur['X-COLOR'] : undefined,
           lunar: lm ? { month: +lm[1], day: +lm[2], leap: lm[3] === '1' } : undefined,
           attendees: [], updatedAt: new Date().toISOString(),
@@ -83,6 +89,7 @@ export function fromICS(text: string, profileId: string, newId: () => string): C
     const key = line.slice(0, i).split(';')[0];
     const val = line.slice(i + 1);
     if (key === 'TRIGGER') { const m = val.match(/^-PT(\d+)M$/); if (m) alarm = +m[1]; }
+    else if (key === 'EXDATE' && cur.EXDATE) cur.EXDATE += `,${val}`;
     else if (!(key in cur)) cur[key] = val;
   }
   return out;

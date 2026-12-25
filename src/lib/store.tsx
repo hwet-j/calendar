@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert } from 'react-native';
 import type { AppState, CalEvent, Profile, ThemeChoice } from './types';
 import { visibleEvents } from './filter';
 
@@ -28,7 +29,8 @@ type Ctx = {
   setGoogle(g: AppState['google']): void;
   setShowLunar(v: boolean): void;
   setTheme(t: ThemeChoice): void;
-  replaceEvents(list: CalEvent[]): void;
+  /** 지금 일정을 받아 새 목록을 만든다 (동기화 결과 반영) */
+  updateEvents(f: (cur: CalEvent[]) => CalEvent[]): void;
 };
 
 const C = createContext<Ctx>(null as never);
@@ -41,9 +43,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     AsyncStorage.getItem(KEY)
-      .then((raw) => { if (raw) setState({ ...initialState(), ...JSON.parse(raw) }); })
-      .catch(() => {})
-      .finally(() => { loaded.current = true; setReady(true); });
+      .then(async (raw) => {
+        if (raw) {
+          try { setState({ ...initialState(), ...JSON.parse(raw) }); }
+          catch {
+            // 깨진 내용을 빈 상태로 덮어쓰기 전에 따로 보관한다
+            await AsyncStorage.setItem(`${KEY}/broken`, raw);
+            Alert.alert('저장된 일정을 읽지 못했어요', '원본은 기기에 따로 보관했어요. 구글에 연결돼 있었다면 설정에서 다시 동기화해 주세요.');
+          }
+        }
+        loaded.current = true;
+      })
+      // 읽기 자체가 실패하면 loaded 를 켜지 않는다: 빈 상태로 덮어써서 일정을 잃지 않게
+      .catch(() => Alert.alert('일정을 불러오지 못했어요', '지금 바꾼 내용은 저장되지 않아요. 앱을 완전히 닫았다가 다시 열어 주세요.'))
+      .finally(() => setReady(true));
   }, []);
 
   useEffect(() => {
@@ -62,7 +75,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     })),
     deleteEvent: (id) => upd((s) => ({ ...s, events: s.events.filter((e) => e.id !== id) })),
     importEvents: (list) => upd((s) => ({ ...s, events: [...s.events, ...list] })),
-    replaceEvents: (list) => upd((s) => ({ ...s, events: list })),
+    updateEvents: (f) => upd((s) => ({ ...s, events: f(s.events) })),
     saveProfile: (p) => upd((s) => ({
       ...s,
       profiles: s.profiles.some((x) => x.id === p.id) ? s.profiles.map((x) => (x.id === p.id ? p : x)) : [...s.profiles, p],

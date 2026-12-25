@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { lunarYearlyStarts } from './dates';
+import { parseRule } from './rrule';
 import type { CalEvent, Repeat } from './types';
 
 /**
@@ -40,6 +41,8 @@ function recurrenceOf(e: CalEvent): string[] | undefined {
       ? `RDATE;VALUE=DATE:${starts.map((d) => dOnly(d).replace(/-/g, '')).join(',')}`
       : `RDATE:${starts.map(utcStamp).join(',')}`];
   }
+  // 구글에서 온 규칙(격주·종료일·요일 등)은 단순화하지 않고 그대로 돌려보낸다
+  if (e.recurrence && parseRule(e.recurrence)?.freq === e.repeat) return e.recurrence;
   return RRULE[e.repeat];
 }
 
@@ -54,13 +57,16 @@ function remindersOf(e: CalEvent) {
 /** 앱 일정 → 구글 이벤트 본문 (값이 없는 항목은 키 자체를 생략: PUT으로 보내면 구글에서도 지워진다) */
 export function toGoogle(e: CalEvent) {
   const s = new Date(e.start), en = new Date(e.end);
+  const recurrence = recurrenceOf(e);
+  // 반복 일정은 timeZone 이 필수다 (없으면 구글이 400 으로 거부)
+  const tz = recurrence ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {};
   return {
     summary: e.title,
     location: e.location || undefined,
     description: e.notes || undefined,
-    start: e.allDay ? { date: dOnly(s) } : { dateTime: s.toISOString() },
-    end: e.allDay ? { date: dOnly(new Date(en.getTime() + 86400000)) } : { dateTime: en.toISOString() },
-    recurrence: recurrenceOf(e),
+    start: e.allDay ? { date: dOnly(s) } : { dateTime: s.toISOString(), ...tz },
+    end: e.allDay ? { date: dOnly(new Date(en.getTime() + 86400000)) } : { dateTime: en.toISOString(), ...tz },
+    recurrence,
     attendees: e.attendees.length ? e.attendees.map((email) => ({ email })) : undefined,
     reminders: remindersOf(e),
   };
@@ -109,7 +115,7 @@ export function fromGoogle(g: any, profileId: string, id: string): CalEvent | nu
   const s = allDay ? new Date(g.start.date + 'T00:00:00') : new Date(g.start.dateTime);
   let en = allDay ? new Date(g.end.date + 'T00:00:00') : new Date(g.end.dateTime);
   if (allDay) en = new Date(en.getTime() - 86400000);
-  const f = /FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.exec((g.recurrence ?? []).join(';'))?.[1];
+  const f = parseRule(g.recurrence)?.freq;
   // useDefault:true 이면 overrides가 남아 있어도 구글은 무시하므로 앱에서도 알림 없음 + 기본 알림 따름으로 취급
   const useDefault = !!g.reminders?.useDefault;
   const popup = useDefault ? undefined : g.reminders?.overrides?.find((o: { method: string }) => o.method === 'popup');
@@ -117,10 +123,11 @@ export function fromGoogle(g: any, profileId: string, id: string): CalEvent | nu
     id, googleId: g.id, profileId, title: g.summary ?? '(제목 없음)',
     start: s.toISOString(), end: en.toISOString(), allDay,
     location: g.location, notes: g.description,
-    repeat: (f ? f.toLowerCase() : 'none') as Repeat,
+    repeat: (f ?? 'none') as Repeat,
     reminderMinutes: popup?.minutes,
     remindersDefault: useDefault || undefined,
     attendees: (g.attendees ?? []).map((a: { email: string }) => a.email),
+    recurrence: f ? g.recurrence : undefined,
     updatedAt: g.updated ?? new Date().toISOString(),
   };
 }
@@ -150,21 +157,26 @@ export async function pullEvents(token: string, profileId: string, newId: () => 
   });
   const byGid = new Map(existing.filter((e) => e.googleId).map((e) => [e.googleId!, e]));
   const out: CalEvent[] = [];
+  // 한 회차만 지우거나 옮긴 것은 따로 온다. 원래 시각을 모아 두었다가 반복 일정에서 뺀다
+  const skips = new Map<string, string[]>();
   let pageToken: string | undefined;
   do {
     if (pageToken) params.set('pageToken', pageToken);
     const data = await call(token, `${BASE}?${params}`);
     for (const g of data.items ?? []) {
+      const orig = g.recurringEventId && (g.originalStartTime?.dateTime ?? (g.originalStartTime?.date && `${g.originalStartTime.date}T00:00:00`));
+      if (orig) skips.set(g.recurringEventId, [...(skips.get(g.recurringEventId) ?? []), new Date(orig).toISOString()]);
       const prev = byGid.get(g.id);
       const ev = fromGoogle(g, prev?.profileId ?? profileId, prev?.id ?? newId());
       // 음력 반복은 구글에서 RDATE로만 오므로, 앱에 있던 음력 설정을 유지
-      if (ev && prev?.lunar) { ev.lunar = prev.lunar; ev.repeat = prev.repeat; }
+      if (ev && prev?.lunar) { ev.lunar = prev.lunar; ev.repeat = prev.repeat; ev.recurrence = undefined; }
       // 일정 색상은 구글과 동기화하지 않고 앱에만 보관
       if (ev && prev?.color) ev.color = prev.color;
       if (ev) out.push(ev);
     }
     pageToken = data.nextPageToken;
   } while (pageToken);
+  for (const e of out) { const k = skips.get(e.googleId!); if (k) e.skip = k; }
   return out;
 }
 
@@ -199,22 +211,28 @@ export const GOOGLE_CLIENT_ID = Platform.select({
 
 /** 유효한 액세스 토큰. 만료됐으면 갱신하고, 불가능하면 null */
 export async function freshAccessToken(): Promise<string | null> {
+  const r = await accessToken();
+  return typeof r === 'object' ? r.token : null;
+}
+
+/** 토큰, 또는 못 얻은 이유. offline = 잠깐 연결이 안 됨(로그인은 유효), expired = 다시 로그인해야 함 */
+export async function accessToken(): Promise<{ token: string } | 'offline' | 'expired'> {
   const t = await loadToken();
-  if (!t) return null;
-  if (t.expiresAt > Date.now() + 60_000) return t.accessToken;
-  if (!t.refreshToken || !GOOGLE_CLIENT_ID) return null;
+  if (!t) return 'expired';
+  if (t.expiresAt > Date.now() + 60_000) return { token: t.accessToken };
+  if (!t.refreshToken || !GOOGLE_CLIENT_ID) return 'expired';
   try {
     const res = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: GOOGLE_CLIENT_ID, grant_type: 'refresh_token', refresh_token: t.refreshToken }).toString(),
     });
-    if (!res.ok) return null;
+    if (!res.ok) return res.status === 400 || res.status === 401 ? 'expired' : 'offline';
     const j = await res.json();
     await saveToken({ accessToken: j.access_token, refreshToken: j.refresh_token ?? t.refreshToken, expiresAt: Date.now() + (j.expires_in ?? 3600) * 1000 });
-    return j.access_token;
+    return { token: j.access_token };
   } catch {
-    return null;
+    return 'offline';
   }
 }
 

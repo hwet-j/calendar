@@ -27,7 +27,7 @@ export function asOccurrence(e: CalEvent, occurrenceStart: Date): CalEvent {
  */
 export function makeCopy(e: CalEvent, days: number, newId: string, now: Date = new Date()): CalEvent {
   const s = shiftEventDays(e, days);
-  const { googleId: _g, pendingSync: _p, lunar: _l, ...rest } = s;
+  const { googleId: _g, pendingSync: _p, lunar: _l, recurrence: _r, skip: _s, ...rest } = s;
   return { ...rest, id: newId, repeat: 'none', attendees: [], updatedAt: now.toISOString() };
 }
 

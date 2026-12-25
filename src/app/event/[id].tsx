@@ -6,6 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Pill, Row, Section } from '../../components/ui';
 import { ColorPicker } from '../../components/ColorPicker';
 import { Theme, useTheme } from '../../components/theme';
+import { useEventActions } from '../../lib/actions';
+import { adjustRule } from '../../lib/rrule';
 import * as G from '../../lib/google';
 import { shareEvents } from '../../lib/share';
 import { startOfDay } from '../../lib/dates';
@@ -31,6 +33,7 @@ function EventForm() {
   const insets = useSafeAreaInsets();
   const { id, date, ...prefill } = useLocalSearchParams<{ id: string; date?: string } & PrefillParams>();
   const { state, saveEvent, deleteEvent } = useStore();
+  const actions = useEventActions();
   const existing = state.events.find((e) => e.id === id);
 
   const [ev, setEv] = useState<CalEvent>(() => {
@@ -115,6 +118,8 @@ function EventForm() {
     const attendees = mails.split(/[,\s]+/).filter((m) => /.+@.+\..+/.test(m));
     let out: CalEvent = { ...ev, title: ev.title.trim(), attendees, updatedAt: new Date().toISOString() };
     if (out.allDay) out = { ...out, start: startOfDay(new Date(out.start)).toISOString(), end: startOfDay(new Date(out.end)).toISOString() };
+    out = adjustRule(existing, out);
+    if (!state.google.connected && out.googleId) out = { ...out, pendingSync: true }; // 다시 연결하면 올린다
     if (state.google.connected) {
       // 구글에 못 올리면(토큰 만료·네트워크·API 오류) 기기에는 저장하고 pendingSync로 표시 → 다음 동기화 때 다시 올림
       out = { ...out, pendingSync: true };
@@ -137,9 +142,13 @@ function EventForm() {
   const remove = () => Alert.alert('일정 삭제', '이 일정을 삭제할까요?', [
     { text: '취소', style: 'cancel' },
     { text: '삭제', style: 'destructive', onPress: async () => {
-      const token = existing?.googleId && state.google.connected ? await G.freshAccessToken() : null;
-      if (token && existing?.googleId) await G.removeEvent(token, existing.googleId).catch(() => {});
-      deleteEvent(ev.id); leave();
+      const r = await actions.remove(existing ?? ev);
+      if (r.ok) return leave();
+      // 구글에서 못 지웠는데 기기에서만 지우면 다음 동기화 때 다시 나타난다
+      Alert.alert('구글에서 지우지 못했어요', '인터넷과 구글 연결을 확인하고 다시 시도해 주세요. 기기에서만 지우면 다음 동기화 때 다시 나타나요.', [
+        { text: '취소', style: 'cancel' },
+        { text: '기기에서만 삭제', style: 'destructive', onPress: () => { deleteEvent(ev.id); leave(); } },
+      ]);
     } },
   ]);
 

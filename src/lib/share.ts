@@ -14,8 +14,8 @@ export async function shareEvents(events: CalEvent[], filename = 'calendar.ics')
   }
 }
 
-export async function pickAndImport(profileId: string): Promise<CalEvent[]> {
+export async function pickAndImport(profileId: string): Promise<CalEvent[] | null> {
   const r = await DocumentPicker.getDocumentAsync({ type: ['text/calendar', 'text/plain', '*/*'], copyToCacheDirectory: true });
-  if (r.canceled || !r.assets?.[0]) return [];
+  if (r.canceled || !r.assets?.[0]) return null;
   return fromICS(await FS.readAsStringAsync(r.assets[0].uri), profileId, uid);
 }

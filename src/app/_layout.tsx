@@ -9,17 +9,18 @@ import { buildSnapshot } from '../lib/assistantQuery';
 import { writeAssistantSnapshot } from '../lib/assistantShare';
 import * as G from '../lib/google';
 import { rescheduleAll } from '../lib/notifications';
+import { syncOnce } from '../lib/sync';
 import { StoreProvider, uid, useStore } from '../lib/store';
 import { refreshWidgets } from '../widget/refresh';
 
 function Sync() {
-  const { state, ready, replaceEvents, setGoogle } = useStore();
+  const { state, ready, updateEvents, setGoogle } = useStore();
   const latest = useRef(state);
   latest.current = state;
   const syncing = useRef(false);
 
   // 구글이 연결돼 있으면 앱을 켤 때·다시 앞으로 올 때 조용히 동기화한다(비서가 구글에 넣은 일정이 버튼 없이 나타남).
-  // 2분 안에 다시 하지 않고, 동기화하는 사이 일정이 바뀌었으면 이번 결과는 버리고 다음에 한다.
+  // 2분 안에 다시 하지 않고, 동기화하는 사이 바뀐 일정은 그대로 지킨다(reconcile).
   useEffect(() => {
     if (!ready) return;
     const run = async () => {
@@ -30,18 +31,7 @@ function Sync() {
       try {
         const token = await G.freshAccessToken();
         if (!token) return;
-        const local = [...base.events];
-        for (let i = 0; i < local.length; i++) {
-          if (local[i].googleId && !local[i].pendingSync) continue;
-          try {
-            const r = await G.pushEvent(token, local[i]);
-            local[i] = { ...local[i], googleId: r.id, pendingSync: r.problems.length > 0 };
-          } catch { local[i] = { ...local[i], pendingSync: true }; }
-        }
-        const range = G.pullRange();
-        const pulled = await G.pullEvents(token, base.activeProfileId ?? base.profiles[0].id, uid, local, range);
-        if (latest.current.events !== base.events) return;
-        replaceEvents(G.mergePulled(local, pulled, range));
+        if (!(await syncOnce(token, base, updateEvents, uid))) return;
         setGoogle({ ...latest.current.google, connected: true, lastSync: new Date().toISOString() });
       } catch {
         /* 조용한 동기화는 실패해도 넘어간다 — 설정의 '지금 동기화'로 직접 할 수 있다 */
@@ -52,7 +42,7 @@ function Sync() {
     run();
     const sub = AppState.addEventListener('change', (st) => { if (st === 'active') run(); });
     return () => sub.remove();
-  }, [ready, replaceEvents, setGoogle]);
+  }, [ready, updateEvents, setGoogle]);
 
   // 일정/프로필이 바뀔 때마다 알림 재예약 + 홈 위젯 갱신
   useEffect(() => {

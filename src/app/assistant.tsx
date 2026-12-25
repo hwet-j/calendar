@@ -71,8 +71,9 @@ export default function Assistant() {
           await reply(c.id, { ok: true, what: 'update', data: { id: next.id, title: next.title, start: next.start, end: next.end, allDay: next.allDay, googleSynced: r.googleSynced } });
         } catch (e) {
           await reply(c.id, { ok: false, error: e instanceof Error ? e.message : '일정을 처리하지 못했어요' });
+        } finally {
+          router.replace('/'); // 중간에 끝나는 경우에도 "전달하는 중" 화면에 남지 않게
         }
-        router.replace('/');
       })();
       return;
     }

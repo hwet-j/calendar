@@ -1,4 +1,5 @@
 import { lunarToSolar, solarToLunar } from './lunar';
+import { parseRule } from './rrule';
 import type { CalEvent, Occurrence } from './types';
 
 export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -43,6 +44,41 @@ function shift(d: Date, repeat: CalEvent['repeat'], n: number): Date {
   return r;
 }
 
+/** 원래 규칙(간격·종료일·횟수·요일)이 있는 반복 일정의 시작 시각들. to 이전까지 */
+function* ruleStarts(ev: CalEvent, s: Date, to: Date): Generator<Date> {
+  const r = parseRule(ev.recurrence)!;
+  const at = (y: number, m: number, d: number) => new Date(y, m, d, s.getHours(), s.getMinutes(), s.getSeconds());
+  let emitted = 0;
+  for (let n = 0; n < 5000; n++) {
+    const k = n * r.interval;
+    let list: Date[];
+    if (r.freq === 'weekly' && r.byDay.length) {
+      const monday = s.getDate() - ((s.getDay() + 6) % 7);
+      list = r.byDay.map((b) => at(s.getFullYear(), s.getMonth(), monday + 7 * k + ((b.day + 6) % 7)));
+    } else if (r.freq === 'monthly' && r.byDay.length) {
+      const y = s.getFullYear(), m = s.getMonth() + k;
+      const len = new Date(y, m + 1, 0).getDate();
+      list = [];
+      for (const b of r.byDay) {
+        const days = Array.from({ length: len }, (_, i) => i + 1).filter((d) => new Date(y, m, d).getDay() === b.day);
+        const pick = b.nth === 0 ? days : [b.nth > 0 ? days[b.nth - 1] : days[days.length + b.nth]];
+        for (const d of pick) if (d) list.push(at(y, m, d));
+      }
+    } else {
+      const d = shift(s, r.freq, k);
+      list = r.freq === 'daily' && r.byDay.length && !r.byDay.some((b) => b.day === d.getDay()) ? [] : [d];
+      if (d >= to) return;
+    }
+    list.sort((a, b) => a.getTime() - b.getTime());
+    for (const d of list) {
+      if (d < s) continue;
+      if (d >= to || (r.until && d > r.until) || (r.count && emitted >= r.count)) return;
+      emitted++;
+      yield d;
+    }
+  }
+}
+
 /** [from, to) 범위의 반복 일정을 개별 발생(occurrence)으로 펼침 */
 export function expand(events: CalEvent[], from: Date, to: Date): Occurrence[] {
   const out: Occurrence[] = [];
@@ -64,6 +100,14 @@ export function expand(events: CalEvent[], from: Date, to: Date): Occurrence[] {
         if (os < s || os >= to) continue;
         const oe = new Date(os.getTime() + dur);
         if (oe >= from) out.push({ event: ev, start: os, end: oe });
+      }
+      continue;
+    }
+    if (parseRule(ev.recurrence)?.freq === ev.repeat) {
+      const skip = new Set((ev.skip ?? []).map((x) => new Date(x).getTime()));
+      for (const os of ruleStarts(ev, s, to)) {
+        const oe = new Date(os.getTime() + dur);
+        if (oe >= from && !skip.has(os.getTime())) out.push({ event: ev, start: os, end: oe });
       }
       continue;
     }

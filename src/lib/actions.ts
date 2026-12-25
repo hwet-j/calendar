@@ -25,7 +25,7 @@ export function useEventActions() {
             if (r.problems.length) failed++;
           } catch { failed++; }
         } else failed++;
-      }
+      } else if (out.googleId) out = { ...out, pendingSync: true }; // 연결이 끊긴 동안의 수정: 다시 연결하면 올린다
       saveEvent(out);
     }
     return failed;

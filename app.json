@@ -54,7 +54,8 @@
         {
           "scheme": "calendarapp"
         }
-      ]
+      ],
+      ["./plugins/withShortcuts", {"shortcuts": [{"id": "newevent", "label": "일정 추가", "url": "calendarapp:///event/new", "icon": "add"}]}]
     ]
   }
 }

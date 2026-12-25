@@ -5,6 +5,7 @@ import { AppState, Appearance } from 'react-native';
 import React, { useEffect, useRef } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTheme } from '../components/theme';
+import { autoBackup } from '../lib/autoBackupRun';
 import { buildSnapshot } from '../lib/assistantQuery';
 import { writeAssistantSnapshot } from '../lib/assistantShare';
 import * as G from '../lib/google';
@@ -65,6 +66,16 @@ function Sync() {
     const sub = AppState.addEventListener('change', (st) => { if (st === 'active') write(); });
     return () => { clearTimeout(timer); sub.remove(); };
   }, [state, ready]);
+
+  // 자동 백업: 앱을 켤 때와 앞으로 올 때, 화면이 뜬 뒤 여유를 두고 살핀다 (하루 한 번, 켜 둔 경우에만)
+  useEffect(() => {
+    if (!ready) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const soon = () => { clearTimeout(timer); timer = setTimeout(() => { autoBackup(latest.current.events).catch(() => {}); }, 4000); };
+    soon();
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') soon(); });
+    return () => { clearTimeout(timer); sub.remove(); };
+  }, [ready]);
 
   // 앱 테마를 고정하면 네이티브 구성요소(스위치·날짜 선택창·키보드)도 같은 테마로 맞춤. 시스템이면 해제
   const theme = state.theme;

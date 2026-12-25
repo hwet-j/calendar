@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { R, Theme, useTheme } from '../components/theme';
 import { Button, Row, Section } from '../components/ui';
+import { AutoBackupSection } from '../components/AutoBackupSection';
 import { ThemePicker } from '../components/ThemePicker';
 import * as G from '../lib/google';
 import { pickAndImport, shareEvents } from '../lib/share';
@@ -132,6 +133,8 @@ export default function Settings() {
         <Row icon="download-outline" label=".ics 파일 가져오기" onPress={doImport} last right={<Ionicons name="chevron-forward" size={18} color={t.faint} />} />
       </Section>
       <Text style={st.note}>일정 상세에서 친구 이메일을 추가하면, 구글 연결 시 구글 캘린더가 초대를 보내 공유돼요. 내보낸 .ics 파일은 메신저·메일로 보내면 받는 사람이 자기 캘린더로 열 수 있어요.</Text>
+
+      <AutoBackupSection events={state.events} />
 
       <Section title="알림 · 위젯">
         <Row icon="notifications-outline" label="일정 알림" right={<Text style={st.val}>일정별 설정</Text>} />

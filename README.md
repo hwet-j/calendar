@@ -100,6 +100,7 @@ npx expo run:android   # 또는 run:ios
 |---|---|
 | `query` + `what:'events'` (`from`, `to` = YYYY-MM-DD, 기본 오늘~14일, 최대 92일) | 그 기간의 일정(반복은 회차로 펼침)을 **비서 앱(`com.hwetj.assistant`)에게만** 돌려줘요. 제목·시간·장소·프로필만 보내고 메모·참석자 이메일은 보내지 않아요. 최대 150건. 데이터는 바꾸지 않아요 |
 | `show` + `date` | 그 날짜를 달력에서 열어요 |
+| `update` + `eventId` + 바꿀 항목(`title`, `start`, `end`, `allDay`, `location`, `notes`) | 일정을 바로 고쳐요. 반복 일정은 `series`(조회한 회차의 날짜)를 함께 보내면 **모든 회차**를 고치고, 없으면 거절해요. 음력 일정과, 여러 요일 반복의 날짜 이동은 거절해요 |
 
 응답은 명시적 인텐트(`hwetassistant://result?...`)로 비서 패키지에만 가요. 요청이 응답 대상을 바꿀 수 없어요.
 

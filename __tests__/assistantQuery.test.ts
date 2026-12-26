@@ -1,4 +1,4 @@
-import { buildSnapshot, eventsResult, parseCmd, replyUrl } from '../src/lib/assistantQuery';
+import { applyUpdate, buildSnapshot, eventsResult, parseCmd, replyUrl } from '../src/lib/assistantQuery';
 import type { AppState, CalEvent } from '../src/lib/types';
 
 const NOW = new Date(2026, 10, 27, 12).getTime();
@@ -174,5 +174,54 @@ describe('parseCmd update/delete', () => {
     expect(parseCmd(c3({ op: 'update', eventId: 'ev_1', start: 'x' }), NOW3)).toMatch(/start/);
     expect(parseCmd(c3({ op: 'update', eventId: 'ev_1', title: '  ' }), NOW3)).toMatch(/title/);
     expect(parseCmd(c3({ op: 'update', eventId: 'ev_1', start: '2026-12-02T10:00', end: '2026-12-02T09:00' }), NOW3)).toMatch(/end/);
+  });
+});
+
+describe('applyUpdate: 비서의 일정 수정', () => {
+  const upd = (o: object) => {
+    const c = parseCmd(cmd({ op: 'update', eventId: 'e', ...o }), NOW);
+    if (typeof c === 'string' || c.op !== 'update') throw new Error(String(c));
+    return c;
+  };
+  const ok = (r: CalEvent | string) => { if (typeof r === 'string') throw new Error(r); return r; };
+
+  test('한 번짜리: 시작만 바꾸면 길이가 유지되고, 끝이 앞서면 거절', () => {
+    const r = ok(applyUpdate(ev({}), upd({ start: '2026-11-28T15:00' })));
+    expect(new Date(r.start)).toEqual(new Date(2026, 10, 28, 15));
+    expect(new Date(r.end)).toEqual(new Date(2026, 10, 28, 16));
+    expect(applyUpdate(ev({}), upd({ end: '2026-11-27T09:00' }))).toMatch(/앞서요/);
+  });
+
+  test('반복: series 가 없으면 거절, 없는 회차·음력도 거절', () => {
+    const w = ev({ repeat: 'weekly' });
+    expect(applyUpdate(w, upd({ title: 'x' }))).toMatch(/한 회차만/);
+    expect(applyUpdate(w, upd({ title: 'x', series: '2026-12-05' }))).toMatch(/회차가 없어요/);
+    expect(applyUpdate(ev({ repeat: 'yearly', lunar: { month: 1, day: 1, leap: false } }), upd({ title: 'x', series: '2026-11-27' }))).toMatch(/음력/);
+    expect(parseCmd(cmd({ op: 'update', eventId: 'e', title: 'x', series: 'all' }), NOW)).toMatch(/series/);
+  });
+
+  test('반복 전체: 나중 회차를 기준으로 옮겨도 첫 회차부터 남는다', () => {
+    // 11/27(금)부터 매주. 12/11 회차를 12/12 14시로 → 매주 토요일 14시, 첫 회차는 11/28
+    const r = ok(applyUpdate(ev({ repeat: 'weekly' }), upd({ start: '2026-12-12T14:00', series: '2026-12-11' })));
+    expect(new Date(r.start)).toEqual(new Date(2026, 10, 28, 14));
+    expect(new Date(r.end)).toEqual(new Date(2026, 10, 28, 15));
+    expect(r.repeat).toBe('weekly');
+    const t = ok(applyUpdate(ev({ repeat: 'weekly' }), upd({ title: '새 제목', series: '2026-12-11' })));
+    expect([t.title, t.start]).toEqual(['새 제목', ev({}).start]);
+  });
+
+  test('반복 전체: 원래 규칙은 지키고, 여러 요일 반복은 시각만 바꿀 수 있다', () => {
+    const e = ev({ repeat: 'weekly', recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO,FR'] });
+    const r = ok(applyUpdate(e, upd({ start: '2026-11-30T18:30', series: '2026-11-30' })));
+    expect(r.recurrence).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=MO,FR']);
+    expect(new Date(r.start)).toEqual(new Date(2026, 10, 27, 18, 30));
+    expect(applyUpdate(e, upd({ start: '2026-12-01T10:00', series: '2026-11-30' }))).toMatch(/여러 요일/);
+  });
+
+  test('반복 전체: 종일 일정', () => {
+    const e = ev({ repeat: 'monthly', allDay: true, start: new Date(2026, 0, 10).toISOString(), end: new Date(2026, 0, 10).toISOString() });
+    const r = ok(applyUpdate(e, upd({ start: '2026-12-15', series: '2026-12-10' })));
+    expect(new Date(r.start)).toEqual(new Date(2026, 0, 15));
+    expect(new Date(r.end)).toEqual(new Date(2026, 0, 15));
   });
 });

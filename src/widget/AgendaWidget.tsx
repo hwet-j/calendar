@@ -2,6 +2,7 @@ import React from 'react';
 import { FlexWidget, TextWidget } from 'react-native-android-widget';
 import { addDays, expand, fmtTime, sameDay, startOfDay } from '../lib/dates';
 import { visibleEvents } from '../lib/filter';
+import { holidayOf } from '../lib/holidays';
 import type { AppState, Occurrence } from '../lib/types';
 
 import { PALETTE, widgetScale, type Hex, type Pal, type WidgetTheme } from './palette';
@@ -22,6 +23,7 @@ export function AgendaWidget({ state, now = new Date(), widthDp, heightDp, mode 
   const r = (n: number) => Math.round(n * sc);
   const onPrimary = mode === 'light' ? '#FFFFFF' : '#0B0C10';
   const today = startOfDay(now);
+  const hol = holidayOf(now);
   const all = expand(visibleEvents(state), today, addDays(today, 3)).filter((o) => o.end >= now);
   const max = visibleRows(heightDp, widthDp);
   const shown = all.slice(0, max);
@@ -36,7 +38,7 @@ export function AgendaWidget({ state, now = new Date(), widthDp, heightDp, mode 
       <FlexWidget style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
         <TextWidget text={String(now.getDate())} style={{ fontSize: r(34), fontWeight: 'bold', color: c.text, marginRight: 10 }} />
         <FlexWidget style={{ flex: 1, flexDirection: 'column', marginRight: 8 }}>
-          <TextWidget text={`${DOW[now.getDay()]}요일`} style={{ fontSize: r(14), fontWeight: 'bold', color: c.text }} />
+          <TextWidget text={`${DOW[now.getDay()]}요일${hol ? ` · ${hol.name}` : ''}`} maxLines={1} truncate="END" style={{ fontSize: r(14), fontWeight: 'bold', color: hol ? c.sun : c.text }} />
           <TextWidget text={`${now.getMonth() + 1}월 · ${scope}`} style={{ fontSize: r(12), color: c.sub }} maxLines={1} truncate="END" />
         </FlexWidget>
         <FlexWidget

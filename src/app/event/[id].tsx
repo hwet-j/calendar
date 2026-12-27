@@ -7,7 +7,7 @@ import { Button, Pill, Row, Section } from '../../components/ui';
 import { ColorPicker } from '../../components/ColorPicker';
 import { Theme, useTheme } from '../../components/theme';
 import { useEventActions } from '../../lib/actions';
-import { adjustRule } from '../../lib/rrule';
+import { adjustRule } from '../../lib/series';
 import * as G from '../../lib/google';
 import { shareEvents } from '../../lib/share';
 import { startOfDay } from '../../lib/dates';

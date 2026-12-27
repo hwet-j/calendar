@@ -2,7 +2,7 @@ import { expand } from '../src/lib/dates';
 import * as G from '../src/lib/google';
 import { fromICS, toICS } from '../src/lib/ics';
 import { reconcile } from '../src/lib/reconcile';
-import { adjustRule } from '../src/lib/rrule';
+import { adjustRule } from '../src/lib/series';
 import { syncOnce } from '../src/lib/sync';
 import type { AppState, CalEvent } from '../src/lib/types';
 
@@ -60,9 +60,11 @@ describe('구글 반복 규칙', () => {
     expect(G.toGoogle(adjustRule(g, { ...g, title: '새 제목' })).recurrence).toEqual(['RRULE:FREQ=WEEKLY;INTERVAL=2;UNTIL=20260301T000000Z']);
     expect(G.toGoogle(adjustRule(g, { ...g, repeat: 'daily' })).recurrence).toEqual(['RRULE:FREQ=DAILY']);
   });
-  test('요일을 옮기면 맞지 않는 요일 조건은 빼고 종료일은 남긴다', () => {
+  test('요일을 옮기면 맞지 않는 요일 조건은 빼고 종료일은 마지막 회차에 맞춘다', () => {
     const p = rec('FREQ=WEEKLY;BYDAY=MO;UNTIL=20260301T000000Z');
-    expect(adjustRule(p, { ...p, start: iso(2026, 0, 6, 9) }).recurrence).toEqual(['RRULE:FREQ=WEEKLY;UNTIL=20260301T000000Z']);
+    const r = adjustRule(p, { ...p, start: iso(2026, 0, 6, 9) });
+    // 마지막 회차가 2/23(월)이었으니 새 마지막 회차는 2/24(화): 회차 수가 그대로다
+    expect(r.recurrence).toEqual([`RRULE:FREQ=WEEKLY;UNTIL=${new Date(2026, 1, 24, 9).toISOString().replace(/[-:]|\.\d+/g, '')}`]);
   });
   test('시간이 있는 반복 일정에는 timeZone 을 보낸다 (구글 필수 항목)', () => {
     expect(G.toGoogle(ev({ repeat: 'weekly' })).start).toHaveProperty('timeZone');

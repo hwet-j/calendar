@@ -1,5 +1,6 @@
 import { expand, startOfDay } from './dates';
-import { adjustRule, parseRule } from './rrule';
+import { parseRule } from './rrule';
+import { adjustRule } from './series';
 import type { AppState, CalEvent } from './types';
 
 /**
@@ -135,9 +136,20 @@ export function applyUpdate(cur: CalEvent, c: Extract<AssistantCmd, { op: 'updat
   if (end < start) return '끝이 시작보다 앞서요';
   if (repeating) {
     const days = Math.round((startOfDay(start).getTime() - startOfDay(from).getTime()) / 86_400_000);
-    if (days !== 0 && (parseRule(cur.recurrence)?.byDay.length ?? 0) > 1) return '여러 요일에 반복되는 일정은 날짜를 옮길 수 없어요. 캘린더 앱에서 직접 수정해 주세요.';
+    const byDay = parseRule(cur.recurrence)?.byDay.length ?? 0;
+    if (days !== 0 && byDay > 1) return '여러 요일에 반복되는 일정은 날짜를 옮길 수 없어요. 캘린더 앱에서 직접 수정해 주세요.';
     const dur = end.getTime() - start.getTime();
-    start = new Date(oldStart.getFullYear(), oldStart.getMonth(), oldStart.getDate() + days, start.getHours(), start.getMinutes());
+    let first = new Date(oldStart.getFullYear(), oldStart.getMonth(), oldStart.getDate() + days);
+    if (days !== 0 && (cur.repeat === 'monthly' || cur.repeat === 'yearly')) {
+      // 매월·매년 반복은 움직인 일수를 더하면 첫 회차의 달 길이에 따라 다른 날이 되므로, 목표 날짜를 첫 회차에 직접 맞춘다
+      if (byDay) return '"매월 둘째 화요일"처럼 요일로 정한 반복 일정은 날짜를 옮길 수 없어요. 캘린더 앱에서 직접 수정해 주세요.';
+      const monthly = cur.repeat === 'monthly';
+      if (start.getFullYear() !== from.getFullYear() || (monthly && start.getMonth() !== from.getMonth())) return `반복 일정은 같은 ${monthly ? '달' : '해'} 안에서만 날짜를 옮길 수 있어요. 캘린더 앱에서 직접 수정해 주세요.`;
+      const m = monthly ? oldStart.getMonth() : start.getMonth();
+      first = new Date(oldStart.getFullYear(), m, start.getDate());
+      if (first.getMonth() !== m) return `첫 회차가 있는 달에 ${start.getDate()}일이 없어서 옮길 수 없어요. 캘린더 앱에서 새 반복 일정으로 만들어 주세요.`;
+    }
+    start = new Date(first.getFullYear(), first.getMonth(), first.getDate(), start.getHours(), start.getMinutes());
     end = new Date(start.getTime() + dur);
   }
   const next: CalEvent = {
@@ -154,15 +166,13 @@ function collect(state: AppState, from: Date, to: Date, cap: number) {
   const names = new Map(state.profiles.map((p) => [p.id, p.name]));
   const end = new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1);
   const occ = expand(state.events.filter((e) => !hidden.has(e.profileId)), from, end)
-    .filter((o) => o.start < end && (o.end > from || o.start >= from));
+    .filter((o) => o.start < end && (o.end > from || o.start >= from || (o.event.allDay && o.end >= from)));
   const events = occ.slice(0, cap).map((o) => {
     const e = o.event;
-    // 종일 일정의 종료는 (구글 방식) 다음 날 00:00 이라 마지막 날로 돌려줌
-    const last = e.allDay && o.end > o.start ? new Date(o.end.getFullYear(), o.end.getMonth(), o.end.getDate() - 1) : o.end;
     return {
       id: e.id, title: e.title, allDay: e.allDay,
       start: e.allDay ? ymd(o.start) : ymdhm(o.start),
-      end: e.allDay ? ymd(last < o.start ? o.start : last) : ymdhm(o.end),
+      end: e.allDay ? ymd(o.end) : ymdhm(o.end), // 종일 일정의 end 는 마지막 날(포함)로 저장돼 있다
       ...(e.location ? { location: e.location } : {}),
       profile: names.get(e.profileId) ?? '',
       ...(e.repeat !== 'none' ? { repeat: e.repeat } : {}),

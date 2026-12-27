@@ -11,6 +11,7 @@ import { useEventActions } from '../lib/actions';
 import { asOccurrence, canMove, cellAt, daysBetween } from '../lib/copy';
 import { lastDay, layoutWeek } from '../lib/layout';
 import { chunkWeeks, dayKey, expand, fmtTime, monthGrid, onDay, sameDay } from '../lib/dates';
+import { holidayOf } from '../lib/holidays';
 import { eventColor, profileOf } from '../lib/filter';
 import { fmtLunar, solarToLunar } from '../lib/lunar';
 import { useStore } from '../lib/store';
@@ -69,6 +70,7 @@ export default function Home() {
   const list = byDay.get(dayKey(sel)) ?? onDay(expand(shown, sel, new Date(sel.getTime() + 86400000)), sel);
 
   const selLunar = solarToLunar(sel);
+  const selHoliday = holidayOf(sel);
 
   const endDrag = () => { dragRef.current = null; hoverKey.current = ''; setDrag(null); setHover(null); };
   const confirmDrop = (o: Occurrence, cell: Date) => {
@@ -190,6 +192,7 @@ export default function Home() {
       <View style={s.agendaHead}>
         <Text style={s.agendaTitle}>{sel.getMonth() + 1}월 {sel.getDate()}일 {DOW[sel.getDay()]}요일</Text>
         {list.length > 0 && <Text style={s.count}>{list.length}개</Text>}
+        {selHoliday && <Text style={[s.lunarHead, { color: t.sun, fontWeight: '700' }]}>{selHoliday.name}</Text>}
         {selLunar && <Text style={s.lunarHead}>{fmtLunar(selLunar)}</Text>}
       </View>
       <View style={{ paddingHorizontal: 16, gap: 10 }}>

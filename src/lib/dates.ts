@@ -45,7 +45,7 @@ function shift(d: Date, repeat: CalEvent['repeat'], n: number): Date {
 }
 
 /** 원래 규칙(간격·종료일·횟수·요일)이 있는 반복 일정의 시작 시각들. to 이전까지 */
-function* ruleStarts(ev: CalEvent, s: Date, to: Date): Generator<Date> {
+export function* ruleStarts(ev: CalEvent, s: Date, to: Date): Generator<Date> {
   const r = parseRule(ev.recurrence)!;
   const at = (y: number, m: number, d: number) => new Date(y, m, d, s.getHours(), s.getMinutes(), s.getSeconds());
   let emitted = 0;

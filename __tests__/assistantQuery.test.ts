@@ -1,3 +1,4 @@
+import { dayKey, expand } from '../src/lib/dates';
 import { applyUpdate, buildSnapshot, eventsResult, parseCmd, replyUrl } from '../src/lib/assistantQuery';
 import type { AppState, CalEvent } from '../src/lib/types';
 
@@ -52,8 +53,10 @@ describe('eventsResult', () => {
     expect(s).not.toContain('민감한 메모');
   });
   test('종일 일정은 날짜만, 마지막 날 포함', () => {
-    const r = eventsResult(state([ev({ allDay: true, start: new Date(2026, 10, 28).toISOString(), end: new Date(2026, 11, 1).toISOString() })]), from, to);
+    const r = eventsResult(state([ev({ allDay: true, start: new Date(2026, 10, 28).toISOString(), end: new Date(2026, 10, 30).toISOString() })]), from, to);
     expect(r.events[0]).toMatchObject({ allDay: true, start: '2026-11-28', end: '2026-11-30' });
+    const last = new Date(2026, 10, 30); // 마지막 날만 조회해도 나온다
+    expect(eventsResult(state([ev({ allDay: true, start: new Date(2026, 10, 28).toISOString(), end: last.toISOString() })]), last, last).count).toBe(1);
   });
   test('반복 일정은 회차로 펼치고 범위 밖은 제외', () => {
     const r = eventsResult(state([ev({ repeat: 'daily' })]), from, to);
@@ -216,6 +219,28 @@ describe('applyUpdate: 비서의 일정 수정', () => {
     expect(r.recurrence).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=MO,FR']);
     expect(new Date(r.start)).toEqual(new Date(2026, 10, 27, 18, 30));
     expect(applyUpdate(e, upd({ start: '2026-12-01T10:00', series: '2026-11-30' }))).toMatch(/여러 요일/);
+  });
+
+  test('반복 전체: 매월·매년은 목표 날짜로 맞추고, 맞출 수 없으면 거절', () => {
+    const at = (y: number, m: number, d: number, h = 10) => new Date(y, m, d, h).toISOString();
+    const nth = ev({ repeat: 'monthly', start: at(2026, 0, 13), end: at(2026, 0, 13, 11), recurrence: ['RRULE:FREQ=MONTHLY;BYDAY=2TU'] });
+    expect(applyUpdate(nth, upd({ start: '2026-12-09T10:00', series: '2026-12-08' }))).toMatch(/요일로 정한/);
+    expect(ok(applyUpdate(nth, upd({ start: '2026-12-08T15:00', series: '2026-12-08' }))).recurrence).toEqual(['RRULE:FREQ=MONTHLY;BYDAY=2TU']);
+    const feb = ev({ repeat: 'monthly', start: at(2026, 1, 5), end: at(2026, 1, 5, 11) });
+    expect(applyUpdate(feb, upd({ start: '2026-12-31T10:00', series: '2026-12-05' }))).toMatch(/31일이 없어서/);
+    const m31 = ev({ repeat: 'monthly', start: at(2026, 0, 31), end: at(2026, 0, 31, 11) });
+    expect(new Date(ok(applyUpdate(m31, upd({ start: '2026-11-29T10:00', series: '2026-11-30' }))).start)).toEqual(new Date(2026, 0, 29, 10));
+    expect(applyUpdate(m31, upd({ start: '2026-12-01T10:00', series: '2026-11-30' }))).toMatch(/같은 달/);
+    const yr = ev({ repeat: 'yearly', start: at(2024, 2, 10), end: at(2024, 2, 10, 11) });
+    expect(new Date(ok(applyUpdate(yr, upd({ start: '2026-04-02T10:00', series: '2026-03-10' }))).start)).toEqual(new Date(2024, 3, 2, 10));
+  });
+
+  test('반복 전체: 종료일과 뺀 회차도 함께 옮겨 회차 수가 그대로다', () => {
+    const starts = (e: CalEvent) => expand([e], new Date(2026, 0, 1), new Date(2027, 5, 1)).map((o) => dayKey(o.start));
+    const e = ev({ repeat: 'weekly', recurrence: ['RRULE:FREQ=WEEKLY;UNTIL=20261225T145959Z;BYDAY=FR'], skip: [new Date(2026, 11, 11, 10).toISOString()] });
+    expect(starts(e)).toEqual(['2026-11-27', '2026-12-04', '2026-12-18', '2026-12-25']);
+    expect(starts(ok(applyUpdate(e, upd({ start: '2026-12-05T10:00', series: '2026-12-04' }))))).toEqual(['2026-11-28', '2026-12-05', '2026-12-19', '2026-12-26']);
+    expect(starts(ok(applyUpdate(e, upd({ start: '2026-12-04T23:30', series: '2026-12-04' }))))).toEqual(starts(e));
   });
 
   test('반복 전체: 종일 일정', () => {

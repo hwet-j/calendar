@@ -4,6 +4,7 @@ import { eventColor } from '../lib/filter';
 import { hiddenPerDay, textColorOn, type Seg } from '../lib/layout';
 import { lunarCell, type LunarFull } from '../lib/lunar';
 import { dayKey, sameDay } from '../lib/dates';
+import { holidayOf } from '../lib/holidays';
 import type { Profile } from '../lib/types';
 import { Theme, useTheme } from './theme';
 
@@ -51,21 +52,23 @@ export function WeekRow({ week, segs, maxLanes, height, month, sel, now, showLun
           const isSel = sameDay(d, sel);
           const isToday = sameDay(d, now);
           const l = lunarOf.get(dayKey(d));
+          const hol = holidayOf(d);
           const count = segs.filter((x) => x.startCol <= i && x.endCol >= i).length;
           return (
             <Pressable key={i} style={[s.cell, isSel && s.cellSel, hover && sameDay(d, hover) && s.cellHover]} onPress={() => onSelect(d)}
-              accessibilityLabel={`${d.getMonth() + 1}월 ${d.getDate()}일, 일정 ${count}개`}>
+              accessibilityLabel={`${d.getMonth() + 1}월 ${d.getDate()}일${hol ? ` ${hol.name}` : ''}, 일정 ${count}개`}>
               <View style={s.numRow}>
                 <View style={[s.num, isToday && { backgroundColor: t.primary }]}>
                   <Text style={[
                     s.numT,
-                    d.getDay() === 0 && { color: t.sun }, d.getDay() === 6 && { color: t.sat },
+                    d.getDay() === 6 && { color: t.sat }, (d.getDay() === 0 || hol) && { color: t.sun },
                     out && { color: t.faint },
                     isSel && { fontWeight: '800' },
                     isToday && { color: '#fff', fontWeight: '800' },
                   ]}>{d.getDate()}</Text>
                 </View>
-                {showLunar && l && <Text style={[s.lunarT, out && { opacity: 0.5 }]} numberOfLines={1}>{lunarCell(l)}</Text>}
+                {hol ? <Text style={[s.lunarT, { color: t.sun, fontWeight: '700' }, out && { opacity: 0.5 }]} numberOfLines={1}>{hol.short}</Text>
+                  : showLunar && l && <Text style={[s.lunarT, out && { opacity: 0.5 }]} numberOfLines={1}>{lunarCell(l)}</Text>}
               </View>
             </Pressable>
           );

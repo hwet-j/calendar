@@ -1,10 +1,13 @@
 import { expand, startOfDay } from './dates';
-import type { AppState } from './types';
+import { parseRule } from './rrule';
+import { adjustRule } from './series';
+import type { AppState, CalEvent } from './types';
 
 /**
  * AI 비서 앱(com.hwetj.assistant) 연동: calendarapp://assistant?cmd=<URL인코딩 JSON>
  *   {v:1, id, ts(ms), op:'query', what:'events', from?:'YYYY-MM-DD', to?:'YYYY-MM-DD'}  → 일정 목록을 비서에게 돌려줌
  *   {v:1, id, ts(ms), op:'show', date:'YYYY-MM-DD'}                                    → 그 날짜 화면 열기
+ *   {…, op:'update', eventId, series?:'YYYY-MM-DD', title?, start?, …}                    → 일정 수정. series 는 반복 일정 전체를 고칠 때 기준 회차의 날짜
  * 조회는 데이터를 바꾸지 않는다. 응답에는 제목·시간·장소·프로필만 담고, 메모·참석자 이메일은 담지 않는다.
  * 응답은 항상 비서 패키지로만 보낸다 (요청이 응답 대상을 정할 수 없음).
  */
@@ -16,7 +19,7 @@ const MAX_SPAN_DAYS = 92;
 export type AssistantCmd =
   | { op: 'query'; id: string; what: 'events'; from: Date; to: Date }
   | { op: 'show'; id: string; date: Date }
-  | { op: 'update'; id: string; eventId: string; patch: { title?: string; start?: Date; end?: Date; allDay?: boolean; location?: string; notes?: string; clearLocation?: boolean; clearNotes?: boolean } }
+  | { op: 'update'; id: string; eventId: string; /** 반복 일정 전체를 고칠 때 기준이 되는 회차의 날짜 */ series?: Date; patch: { title?: string; start?: Date; end?: Date; allDay?: boolean; location?: string; notes?: string; clearLocation?: boolean; clearNotes?: boolean } }
   | { op: 'delete'; id: string; eventId: string }
   | { op: 'add'; id: string; title: string; start: Date; end: Date; allDay: boolean; location?: string; notes?: string };
 
@@ -95,9 +98,66 @@ export function parseCmd(raw: unknown, now: number = Date.now()): AssistantCmd |
     if (j.location !== undefined) { if (j.location === '' || j.location === null) patch.clearLocation = true; else { const l = clip(j.location, 200); if (!l) return 'location 형식 오류'; patch.location = l; } }
     if (j.notes !== undefined) { if (j.notes === '' || j.notes === null) patch.clearNotes = true; else { const n = clip(j.notes, 2000); if (!n) return 'notes 형식 오류'; patch.notes = n; } }
     if (!Object.keys(patch).length) return '바꿀 항목이 없어요';
+    if (j.series !== undefined) {
+      const series = parseYmd(j.series);
+      return series ? { op: 'update', id: j.id, eventId: j.eventId, patch, series } : 'series 는 조회한 회차의 날짜(YYYY-MM-DD)여야 해요';
+    }
     return { op: 'update', id: j.id, eventId: j.eventId, patch };
   }
   return '지원하지 않는 요청이에요';
+}
+
+/**
+ * 수정 요청을 일정에 적용한다. 고칠 수 없으면 사람이 읽을 이유.
+ * 반복 일정은 series 가 있을 때만 전체 회차를 함께 고친다. 시작을 바꾸면 그 회차가 움직인 만큼 첫 회차도 옮겨서, 지난 회차가 사라지지 않는다.
+ */
+export function applyUpdate(cur: CalEvent, c: Extract<AssistantCmd, { op: 'update' }>, now: Date = new Date()): CalEvent | string {
+  const p = c.patch;
+  if (cur.lunar) return '음력 일정은 캘린더 앱에서 직접 수정해 주세요.';
+  const repeating = cur.repeat !== 'none';
+  if (repeating && !c.series) return '반복 일정은 한 회차만 바꿀 수 없어요. 모든 회차를 함께 바꾸거나, 캘린더 앱에서 직접 수정해 주세요.';
+  const allDay = p.allDay ?? cur.allDay;
+  const oldStart = new Date(cur.start);
+  const oldEnd = new Date(cur.end);
+  let from = oldStart; // 고치려는 회차의 지금 시작
+  let to = oldEnd;
+  if (repeating) {
+    const day = c.series!;
+    const next = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+    const occ = expand([cur], day, next).find((o) => o.start >= day && o.start < next);
+    if (!occ) return '그 날짜에는 이 반복 일정의 회차가 없어요. 일정을 다시 조회해 주세요.';
+    from = occ.start;
+    to = occ.end;
+  }
+  let start = p.start ?? from;
+  let end = p.end ?? (p.start ? new Date(p.start.getTime() + (to.getTime() - from.getTime())) : to);
+  if (allDay) { start = startOfDay(start); end = startOfDay(end); }
+  else if (!p.end && !p.start && p.allDay === false) end = new Date(start.getTime() + 3_600_000);
+  if (end < start) return '끝이 시작보다 앞서요';
+  if (repeating) {
+    const days = Math.round((startOfDay(start).getTime() - startOfDay(from).getTime()) / 86_400_000);
+    const byDay = parseRule(cur.recurrence)?.byDay.length ?? 0;
+    if (days !== 0 && byDay > 1) return '여러 요일에 반복되는 일정은 날짜를 옮길 수 없어요. 캘린더 앱에서 직접 수정해 주세요.';
+    const dur = end.getTime() - start.getTime();
+    let first = new Date(oldStart.getFullYear(), oldStart.getMonth(), oldStart.getDate() + days);
+    if (days !== 0 && (cur.repeat === 'monthly' || cur.repeat === 'yearly')) {
+      // 매월·매년 반복은 움직인 일수를 더하면 첫 회차의 달 길이에 따라 다른 날이 되므로, 목표 날짜를 첫 회차에 직접 맞춘다
+      if (byDay) return '"매월 둘째 화요일"처럼 요일로 정한 반복 일정은 날짜를 옮길 수 없어요. 캘린더 앱에서 직접 수정해 주세요.';
+      const monthly = cur.repeat === 'monthly';
+      if (start.getFullYear() !== from.getFullYear() || (monthly && start.getMonth() !== from.getMonth())) return `반복 일정은 같은 ${monthly ? '달' : '해'} 안에서만 날짜를 옮길 수 있어요. 캘린더 앱에서 직접 수정해 주세요.`;
+      const m = monthly ? oldStart.getMonth() : start.getMonth();
+      first = new Date(oldStart.getFullYear(), m, start.getDate());
+      if (first.getMonth() !== m) return `첫 회차가 있는 달에 ${start.getDate()}일이 없어서 옮길 수 없어요. 캘린더 앱에서 새 반복 일정으로 만들어 주세요.`;
+    }
+    start = new Date(first.getFullYear(), first.getMonth(), first.getDate(), start.getHours(), start.getMinutes());
+    end = new Date(start.getTime() + dur);
+  }
+  const next: CalEvent = {
+    ...cur, title: p.title ?? cur.title, allDay, start: start.toISOString(), end: end.toISOString(),
+    location: p.clearLocation ? undefined : p.location ?? cur.location, notes: p.clearNotes ? undefined : p.notes ?? cur.notes,
+    updatedAt: now.toISOString(),
+  };
+  return repeating ? adjustRule(cur, next) : next;
 }
 
 /** [from, to] (양 끝 날짜 포함) 에 걸치는 일정을 비서에게 줄 모양으로. 보이는 프로필만, 반복은 회차로 펼침 */
@@ -106,15 +166,13 @@ function collect(state: AppState, from: Date, to: Date, cap: number) {
   const names = new Map(state.profiles.map((p) => [p.id, p.name]));
   const end = new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1);
   const occ = expand(state.events.filter((e) => !hidden.has(e.profileId)), from, end)
-    .filter((o) => o.start < end && (o.end > from || o.start >= from));
+    .filter((o) => o.start < end && (o.end > from || o.start >= from || (o.event.allDay && o.end >= from)));
   const events = occ.slice(0, cap).map((o) => {
     const e = o.event;
-    // 종일 일정의 종료는 (구글 방식) 다음 날 00:00 이라 마지막 날로 돌려줌
-    const last = e.allDay && o.end > o.start ? new Date(o.end.getFullYear(), o.end.getMonth(), o.end.getDate() - 1) : o.end;
     return {
       id: e.id, title: e.title, allDay: e.allDay,
       start: e.allDay ? ymd(o.start) : ymdhm(o.start),
-      end: e.allDay ? ymd(last < o.start ? o.start : last) : ymdhm(o.end),
+      end: e.allDay ? ymd(o.end) : ymdhm(o.end), // 종일 일정의 end 는 마지막 날(포함)로 저장돼 있다
       ...(e.location ? { location: e.location } : {}),
       profile: names.get(e.profileId) ?? '',
       ...(e.repeat !== 'none' ? { repeat: e.repeat } : {}),

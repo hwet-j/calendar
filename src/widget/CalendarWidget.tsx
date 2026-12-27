@@ -3,6 +3,7 @@ import { FlexWidget, TextWidget } from 'react-native-android-widget';
 import { chunkWeeks, expand, monthGrid, sameDay } from '../lib/dates';
 import { eventColor, visibleEvents } from '../lib/filter';
 import { hiddenPerDay, layoutWeek, textColorOn, type Seg } from '../lib/layout';
+import { holidayOf } from '../lib/holidays';
 import { solarToLunar, lunarCell } from '../lib/lunar';
 import type { AppState } from '../lib/types';
 import { PALETTE, widgetScale, type Hex, type Pal, type WidgetTheme } from './palette';
@@ -134,7 +135,8 @@ function Week({ week, segs, month, now, colW, rowH, lanes, more, showLunar, stat
         {week.map((d, i) => {
           const out = d.getMonth() !== month;
           const today = sameDay(d, now);
-          const base = out ? c.sub : i === 0 ? c.sun : i === 6 ? c.sat : c.text;
+          const hol = holidayOf(d);
+          const base = out ? c.sub : i === 0 || hol ? c.sun : i === 6 ? c.sat : c.text;
           const l = showLunar ? solarToLunar(d) : null;
           const dots = lanes === 0 ? segs.filter((s) => s.startCol <= i && s.endCol >= i).slice(0, 1) : [];
           return (
@@ -145,6 +147,7 @@ function Week({ week, segs, month, now, colW, rowH, lanes, more, showLunar, stat
               {/* +N 줄을 둘 공간이 없을 땐 날짜 옆에 가려진 일정 수를 표시 (없으면 음력) */}
               {lanes > 0 && !more && hidden[i] > 0
                 ? <TextWidget text={`+${hidden[i]}`} style={{ fontSize: m.lunarFs, fontWeight: 'bold', color: c.sub }} />
+                : hol && colW >= 36 ? <TextWidget text={hol.short} style={{ fontSize: m.lunarFs, fontWeight: 'bold', color: out ? c.sub : c.sun }} />
                 : l && colW >= 36 ? <TextWidget text={lunarCell(l)} style={{ fontSize: m.lunarFs, color: c.sub }} /> : null}
               {dots.map((s) => <FlexWidget key="d" style={{ width: 4, height: 4, borderRadius: 2, marginLeft: 1, backgroundColor: eventColor(s.occ.event, state.profiles) as Hex }} />)}
             </FlexWidget>

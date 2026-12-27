@@ -9,6 +9,7 @@ import { R, Theme, useTheme } from '../../components/theme';
 import { useEventActions } from '../../lib/actions';
 import { asOccurrence, daysBetween } from '../../lib/copy';
 import { dayKey, fmtTime, monthGrid, sameDay, startOfDay } from '../../lib/dates';
+import { holidayOf } from '../../lib/holidays';
 import { useStore } from '../../lib/store';
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
@@ -110,7 +111,7 @@ function CopyForm() {
                   <Pressable key={dayKey(d)} style={s.cell} onPress={() => toggle(d)} accessibilityRole="button"
                     accessibilityState={{ selected: on }} accessibilityLabel={`${d.getMonth() + 1}월 ${d.getDate()}일${isSrc ? ' (원본)' : ''}`}>
                     <View style={[s.day, on && { backgroundColor: t.primary }, !on && isSrc && { borderWidth: 1.5, borderColor: t.primary }]}>
-                      <Text style={[s.dayT, d.getDay() === 0 && { color: t.sun }, d.getDay() === 6 && { color: t.sat }, out && { color: t.faint }, on && { color: '#fff', fontWeight: '800' }]}>
+                      <Text style={[s.dayT, d.getDay() === 6 && { color: t.sat }, (d.getDay() === 0 || holidayOf(d)) && { color: t.sun }, out && { color: t.faint }, on && { color: '#fff', fontWeight: '800' }]}>
                         {d.getDate()}
                       </Text>
                     </View>

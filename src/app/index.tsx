@@ -6,6 +6,7 @@ import { Alert, Animated, PanResponder, Pressable, ScrollView, StyleSheet, Text,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { R, Theme, useTheme } from '../components/theme';
 import { JumpSheet } from '../components/JumpSheet';
+import { useMonthSwipe } from '../components/useMonthSwipe';
 import { LANE_H, MORE_H, NUM_H, WeekRow } from '../components/WeekRow';
 import { useEventActions } from '../lib/actions';
 import { asOccurrence, canMove, cellAt, daysBetween } from '../lib/copy';
@@ -132,10 +133,11 @@ export default function Home() {
     onPanResponderRelease: (_, g) => live.current.finish(cellAt(g.moveX, g.moveY, gridBox.current, live.current.weeks)),
     onPanResponderTerminate: () => live.current.cancel(),
   })).current;
-  const move = (n: number) => setCursor(new Date(cursor.getFullYear(), cursor.getMonth() + n, 1));
+  const move = (n: number) => setCursor((c) => new Date(c.getFullYear(), c.getMonth() + n, 1));
   const jumpTo = (d: Date) => { setCursor(new Date(d.getFullYear(), d.getMonth(), 1)); setSel(d); };
   const goToday = () => { setCursor(new Date(now.getFullYear(), now.getMonth(), 1)); setSel(now); };
   const tap = () => Haptics.selectionAsync().catch(() => {});
+  const swipe = useMonthSwipe((n) => { tap(); move(n); });
   const isThisMonth = cursor.getFullYear() === now.getFullYear() && cursor.getMonth() === now.getMonth();
   const atToday = isThisMonth && sameDay(sel, now);
 
@@ -173,7 +175,7 @@ export default function Home() {
       </ScrollView>
 
       <ScrollView style={{ flex: 1 }} scrollEnabled={!drag} contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}>
-      <View style={s.calendar}>
+      <Animated.View style={[s.calendar, swipe.style]} {...swipe.panHandlers}>
         <View style={s.row}>
           {DOW.map((d, i) => (
             <Text key={d} style={[s.dow, i === 0 && { color: t.sun }, i === 6 && { color: t.sat }]}>{d}</Text>
@@ -187,7 +189,7 @@ export default function Home() {
             profiles={state.profiles} hover={hover} onSelect={(d) => { tap(); setSel(d); }} />
         ))}
         </View>
-      </View>
+      </Animated.View>
 
       <View style={s.agendaHead}>
         <Text style={s.agendaTitle}>{sel.getMonth() + 1}월 {sel.getDate()}일 {DOW[sel.getDay()]}요일</Text>

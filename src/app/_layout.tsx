@@ -48,6 +48,16 @@ function Sync() {
 
   // 일정이 바뀌면 알림 재예약, 위젯에 보이는 것이 바뀌면 위젯 갱신. 화면이 먼저 반응하도록 조금 미뤄서 한다
   useDeferred(ready, () => { rescheduleAll(latest.current.events).catch(() => {}); }, [state.events], 400, 2000);
+  // 알림은 45일·60개까지만 미리 예약되므로 앱을 다시 볼 때마다 이어서 채운다. 예약할 내용이 그대로면 rescheduleAll 이 건너뛴다
+  useEffect(() => {
+    if (!ready) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sub = AppState.addEventListener('change', (st) => {
+      clearTimeout(timer);
+      if (st === 'active') timer = setTimeout(() => { rescheduleAll(latest.current.events).catch(() => {}); }, 1500);
+    });
+    return () => { clearTimeout(timer); sub.remove(); };
+  }, [ready]);
   useDeferred(ready, () => { refreshWidgets(latest.current); }, [state.events, state.profiles, state.activeProfileId, state.showLunar, state.theme], 250, 1000);
 
   // AI 비서가 앱을 열지 않고 읽을 수 있게, 일정이 바뀔 때(1초 모아서)와 앱이 앞으로 올 때 읽기 전용 스냅샷을 다시 쓴다

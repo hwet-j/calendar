@@ -59,7 +59,8 @@ async function doReschedule(events: CalEvent[], now: Date, superseded: () => boo
   const horizon = now.getTime() + HORIZON_DAYS * DAY;
   const upcoming = all.filter((x) => x.at.getTime() <= horizon).slice(0, MAX_SCHEDULED);
   const missed = all[upcoming.length];
-  const sig = JSON.stringify([...upcoming, ...(missed ? [missed] : [])].map(({ o, at }) => [o.event.id, o.event.title, o.event.location, o.event.allDay, o.start.getTime(), at.getTime()]));
+  const sig = JSON.stringify([upcoming.length, // 아직 못 한 알림이 범위에 들어오면 목록은 같아도 새로 예약해야 한다
+    ...[...upcoming, ...(missed ? [missed] : [])].map(({ o, at }) => [o.event.id, o.event.title, o.event.location, o.event.allDay, o.start.getTime(), at.getTime()])]);
   if (sig === booked) return upcoming.length;
   booked = '';
   await Notifications.cancelAllScheduledNotificationsAsync();

@@ -65,3 +65,12 @@ test('예약할 내용이 그대로면 지우고 다시 예약하지 않는다',
   await rescheduleAll([ev('same', '바뀐 제목')], now);
   expect(scheduled.map((s) => s.content.title)).toEqual(['바뀐 제목']);
 });
+
+test('일정이 그대로여도 날이 지나 다시 부르면 범위에 들어온 알림이 이어서 예약된다', async () => {
+  const far = new Date(2027, 2, 10, 12);
+  const events = [ev('far2', '먼 일정', { start: far.toISOString(), end: far.toISOString() })];
+  await rescheduleAll(events, now);
+  expect(scheduled.map((s) => s.content.title)).toEqual(['일정 알림을 이어서 예약해 주세요']);
+  await rescheduleAll(events, new Date(2027, 1, 1, 8));
+  expect(scheduled.map((s) => s.content.title)).toEqual(['먼 일정']);
+});

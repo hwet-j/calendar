@@ -33,6 +33,7 @@ const baseTime = (o: Occurrence) =>
 
 let latest = 0; // 가장 최근 요청 번호
 let chain: Promise<unknown> = Promise.resolve();
+let booked = ''; // 이번 실행에서 마지막으로 끝까지 예약한 내용. 같으면 지우고 다시 예약하지 않는다
 
 /**
  * 모든 예약을 지우고 앞으로 올 알림을 다시 예약 (반복 일정은 개별 발생으로 펼침).
@@ -50,7 +51,6 @@ async function doReschedule(events: CalEvent[], now: Date, superseded: () => boo
   if (superseded()) return 0;
   if (!(await ensurePermission())) return 0;
   if (superseded()) return 0;
-  await Notifications.cancelAllScheduledNotificationsAsync();
   const to = new Date(now.getTime() + LOOKAHEAD_DAYS * DAY);
   const all = expand(events.filter((e) => e.reminderMinutes !== undefined), now, to)
     .map((o) => ({ o, at: new Date(baseTime(o).getTime() - (o.event.reminderMinutes ?? 0) * 60000) }))
@@ -58,6 +58,11 @@ async function doReschedule(events: CalEvent[], now: Date, superseded: () => boo
     .sort((a, b) => a.at.getTime() - b.at.getTime());
   const horizon = now.getTime() + HORIZON_DAYS * DAY;
   const upcoming = all.filter((x) => x.at.getTime() <= horizon).slice(0, MAX_SCHEDULED);
+  const missed = all[upcoming.length];
+  const sig = JSON.stringify([...upcoming, ...(missed ? [missed] : [])].map(({ o, at }) => [o.event.id, o.event.title, o.event.location, o.event.allDay, o.start.getTime(), at.getTime()]));
+  if (sig === booked) return upcoming.length;
+  booked = '';
+  await Notifications.cancelAllScheduledNotificationsAsync();
   let n = 0;
   for (const { o, at } of upcoming) {
     if (superseded()) break; // 더 새로운 요청이 이어서 처리함
@@ -72,7 +77,6 @@ async function doReschedule(events: CalEvent[], now: Date, superseded: () => boo
     n++;
   }
   // 예약은 앱을 열 때만 채워진다. 아직 예약하지 못한 알림이 있으면 그 하루 전에 앱을 열어 달라고 알린다
-  const missed = all[upcoming.length];
   if (missed && !superseded()) {
     const warnAt = new Date(missed.at.getTime() - DAY);
     if (warnAt > now) {
@@ -82,5 +86,6 @@ async function doReschedule(events: CalEvent[], now: Date, superseded: () => boo
       });
     }
   }
+  if (!superseded()) booked = sig;
   return n;
 }

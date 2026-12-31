@@ -21,3 +21,6 @@ export function buildWidget(state: AppState, view: WidgetViewState, info: Pick<W
   const fixed = make(choice);
   return { light: fixed, dark: fixed };
 }
+
+/** 두 벌이 같으면 하나만 넘겨 그림을 한 번만 그리게 한다 */
+export const once = (w: ReturnType<typeof buildWidget>) => (w.light === w.dark ? w.light : w);

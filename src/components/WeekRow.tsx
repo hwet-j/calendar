@@ -18,7 +18,8 @@ interface Props {
   maxLanes: number;
   height: number;
   month: number; // 보고 있는 달 (다른 달 날짜는 흐리게)
-  sel: Date;
+  /** 고른 날짜와 끌어 놓을 날짜는 이 주에 있을 때만 받는다 */
+  sel: Date | null;
   now: Date;
   showLunar: boolean;
   lunarOf: Map<string, LunarFull | null>;
@@ -32,7 +33,7 @@ interface Props {
  * 한 주(7칸)를 그린다. 날짜 칸 위에 일정 막대를 겹쳐 놓는 구글 캘린더 월간 보기 방식.
  * 막대는 flex 비율로 폭을 나눠 (퍼센트 폭 대신) 안드로이드에서도 7칸이 정확히 맞는다.
  */
-export function WeekRow({ week, segs, maxLanes, height, month, sel, now, showLunar, lunarOf, profiles, onSelect, hover }: Props) {
+export const WeekRow = React.memo(function WeekRow({ week, segs, maxLanes, height, month, sel, now, showLunar, lunarOf, profiles, onSelect, hover }: Props) {
   const t = useTheme();
   const s = useMemo(() => styles(t), [t]);
   const hidden = useMemo(() => hiddenPerDay(segs, maxLanes), [segs, maxLanes]);
@@ -49,7 +50,7 @@ export function WeekRow({ week, segs, maxLanes, height, month, sel, now, showLun
       <View style={[StyleSheet.absoluteFill, s.row]}>
         {week.map((d, i) => {
           const out = d.getMonth() !== month;
-          const isSel = sameDay(d, sel);
+          const isSel = !!sel && sameDay(d, sel);
           const isToday = sameDay(d, now);
           const l = lunarOf.get(dayKey(d));
           const hol = holidayOf(d);
@@ -106,7 +107,7 @@ export function WeekRow({ week, segs, maxLanes, height, month, sel, now, showLun
       </View>
     </View>
   );
-}
+});
 
 const styles = (t: Theme) => StyleSheet.create({
   row: { flexDirection: 'row' },

@@ -5,6 +5,7 @@ import { AppState, Appearance } from 'react-native';
 import React, { useEffect, useRef } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTheme } from '../components/theme';
+import { useDeferred } from '../components/useDeferred';
 import { autoBackup } from '../lib/autoBackupRun';
 import { buildSnapshot } from '../lib/assistantQuery';
 import { writeAssistantSnapshot } from '../lib/assistantShare';
@@ -45,12 +46,9 @@ function Sync() {
     return () => sub.remove();
   }, [ready, updateEvents, setGoogle]);
 
-  // 일정/프로필이 바뀔 때마다 알림 재예약 + 홈 위젯 갱신
-  useEffect(() => {
-    if (!ready) return;
-    rescheduleAll(state.events).catch(() => {});
-    refreshWidgets(state);
-  }, [state, ready]);
+  // 일정이 바뀌면 알림 재예약, 위젯에 보이는 것이 바뀌면 위젯 갱신. 화면이 먼저 반응하도록 조금 미뤄서 한다
+  useDeferred(ready, () => { rescheduleAll(latest.current.events).catch(() => {}); }, [state.events], 400, 2000);
+  useDeferred(ready, () => { refreshWidgets(latest.current); }, [state.events, state.profiles, state.activeProfileId, state.showLunar, state.theme], 250, 1000);
 
   // AI 비서가 앱을 열지 않고 읽을 수 있게, 일정이 바뀔 때(1초 모아서)와 앱이 앞으로 올 때 읽기 전용 스냅샷을 다시 쓴다
   useEffect(() => {
@@ -62,10 +60,12 @@ function Sync() {
         /* 스냅샷 실패가 앱 동작을 막으면 안 된다 */
       }
     };
-    const timer = setTimeout(write, 1000);
-    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') write(); });
+    let timer = setTimeout(write, 1000);
+    // 앞으로 올 때는 화면이 뜬 뒤에 쓴다
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') { clearTimeout(timer); timer = setTimeout(write, 1000); } });
     return () => { clearTimeout(timer); sub.remove(); };
-  }, [state, ready]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.events, state.profiles, ready]);
 
   // 자동 백업: 앱을 켤 때와 앞으로 올 때, 화면이 뜬 뒤 여유를 두고 살핀다 (하루 한 번, 켜 둔 경우에만)
   useEffect(() => {
@@ -130,6 +130,7 @@ function Shell() {
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="event/[id]" options={{ title: '일정', presentation: 'modal' }} />
         <Stack.Screen name="assistant" options={{ headerShown: false, animation: 'none' }} />
+        <Stack.Screen name="day/[date]" options={{ headerShown: false, animation: 'none' }} />
         <Stack.Screen name="copy/[id]" options={{ title: '일정 복사' }} />
         <Stack.Screen name="profiles" options={{ title: '프로필' }} />
         <Stack.Screen name="settings" options={{ title: '설정' }} />

@@ -44,12 +44,21 @@ function shift(d: Date, repeat: CalEvent['repeat'], n: number): Date {
   return r;
 }
 
-/** 원래 규칙(간격·종료일·횟수·요일)이 있는 반복 일정의 시작 시각들. to 이전까지 */
-export function* ruleStarts(ev: CalEvent, s: Date, to: Date): Generator<Date> {
+/** from 에 닿기 조금 전의 반복 순번. 오래된 반복 일정도 처음부터 하나씩 세지 않게 한다 */
+function skipTo(s: Date, freq: CalEvent['repeat'], from: Date): number {
+  const days = Math.floor((from.getTime() - s.getTime()) / 86400000);
+  const n = freq === 'daily' ? days : freq === 'weekly' ? Math.floor(days / 7)
+    : freq === 'monthly' ? (from.getFullYear() - s.getFullYear()) * 12 + from.getMonth() - s.getMonth() : from.getFullYear() - s.getFullYear();
+  return Math.max(0, n - 2);
+}
+
+/** 원래 규칙(간격·종료일·횟수·요일)이 있는 반복 일정의 시작 시각들. to 이전까지. from 을 주면 그보다 한참 앞은 건너뛴다(횟수 제한이 있으면 처음부터 센다) */
+export function* ruleStarts(ev: CalEvent, s: Date, to: Date, from?: Date): Generator<Date> {
   const r = parseRule(ev.recurrence)!;
   const at = (y: number, m: number, d: number) => new Date(y, m, d, s.getHours(), s.getMinutes(), s.getSeconds());
   let emitted = 0;
-  for (let n = 0; n < 5000; n++) {
+  const n0 = from && !r.count ? Math.floor(skipTo(s, r.freq, from) / r.interval) : 0;
+  for (let n = n0; n < n0 + 5000; n++) {
     const k = n * r.interval;
     let list: Date[];
     if (r.freq === 'weekly' && r.byDay.length) {
@@ -79,17 +88,26 @@ export function* ruleStarts(ev: CalEvent, s: Date, to: Date): Generator<Date> {
   }
 }
 
+/** 일정마다 날짜 문자열을 한 번만 해석한다 (일정은 바뀔 때 새 객체가 된다) */
+const times = new WeakMap<CalEvent, { start: string; end: string; s: Date; e: Date }>();
+function timesOf(ev: CalEvent) {
+  let t = times.get(ev);
+  if (!t || t.start !== ev.start || t.end !== ev.end) { t = { start: ev.start, end: ev.end, s: new Date(ev.start), e: new Date(ev.end) }; times.set(ev, t); }
+  return t;
+}
+
 /** [from, to) 범위의 반복 일정을 개별 발생(occurrence)으로 펼침 */
 export function expand(events: CalEvent[], from: Date, to: Date): Occurrence[] {
   const out: Occurrence[] = [];
   for (const ev of events) {
-    const s = new Date(ev.start);
-    const e = new Date(ev.end);
+    const { s, e } = timesOf(ev);
     const dur = e.getTime() - s.getTime();
     if (ev.repeat === 'none') {
       if (s < to && e >= from) out.push({ event: ev, start: s, end: e });
       continue;
     }
+    if (s >= to) continue;
+    const near = new Date(from.getTime() - Math.max(0, dur)); // 이보다 앞에서 시작한 회차는 범위에 걸치지 않는다
     if (ev.lunar && ev.repeat === 'yearly') {
       // 음력 반복: 음력 연도마다 같은 음력 월/일의 양력 날짜를 계산
       const first = solarToLunar(s)?.year ?? s.getFullYear();
@@ -105,13 +123,14 @@ export function expand(events: CalEvent[], from: Date, to: Date): Occurrence[] {
     }
     if (parseRule(ev.recurrence)?.freq === ev.repeat) {
       const skip = new Set((ev.skip ?? []).map((x) => new Date(x).getTime()));
-      for (const os of ruleStarts(ev, s, to)) {
+      for (const os of ruleStarts(ev, s, to, near)) {
         const oe = new Date(os.getTime() + dur);
         if (oe >= from && !skip.has(os.getTime())) out.push({ event: ev, start: os, end: oe });
       }
       continue;
     }
-    for (let n = 0; n < 5000; n++) {
+    const n0 = skipTo(s, ev.repeat, near);
+    for (let n = n0; n < n0 + 5000; n++) {
       const os = shift(s, ev.repeat, n);
       if (os >= to) break;
       const oe = new Date(os.getTime() + dur);

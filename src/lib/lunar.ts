@@ -9,8 +9,21 @@ const cal = new KoreanLunarCalendar();
 
 export interface LunarFull extends LunarDate { year: number }
 
-/** 양력 → 음력. 지원 범위를 벗어나면 null */
+const cache = new Map<number, LunarFull | null>();
+
+/** 양력 → 음력. 지원 범위를 벗어나면 null. 달력을 넘길 때 같은 날짜를 다시 계산하지 않게 기억해 둔다 */
 export function solarToLunar(d: Date): LunarFull | null {
+  const k = (d.getFullYear() * 12 + d.getMonth()) * 32 + d.getDate();
+  let l = cache.get(k);
+  if (l === undefined) {
+    if (cache.size > 3000) cache.clear();
+    l = toLunar(d);
+    cache.set(k, l);
+  }
+  return l && { ...l };
+}
+
+function toLunar(d: Date): LunarFull | null {
   if (d.getFullYear() < LUNAR_MIN_YEAR || d.getFullYear() > LUNAR_MAX_YEAR) return null;
   if (!cal.setSolarDate(d.getFullYear(), d.getMonth() + 1, d.getDate())) return null;
   const l = cal.getLunarCalendar();

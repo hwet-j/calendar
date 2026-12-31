@@ -1,6 +1,6 @@
 import React from 'react';
-import { FlexWidget, TextWidget } from 'react-native-android-widget';
-import { chunkWeeks, expand, monthGrid, sameDay } from '../lib/dates';
+import { FlexWidget, OverlapWidget, TextWidget } from 'react-native-android-widget';
+import { chunkWeeks, dayKey, expand, monthGrid, sameDay } from '../lib/dates';
 import { eventColor, visibleEvents } from '../lib/filter';
 import { hiddenPerDay, layoutWeek, textColorOn, type Seg } from '../lib/layout';
 import { holidayOf } from '../lib/holidays';
@@ -28,17 +28,21 @@ export function metrics(widthDp = 330) {
   };
 }
 
-export interface CalendarLayout { colW: number; rowH: number; lanes: number; /** "+N" 줄을 둘 공간이 있는지 */ more: boolean }
+export interface CalendarLayout { colW: number; rowH: number; lanes: number; laneH: number; barFs: number; /** "+N" 줄을 둘 공간이 있는지 */ more: boolean }
 
-/** 위젯 크기(dp)에 맞는 열 폭, 주 높이, 표시할 막대 줄 수 */
-export function calendarLayout(widthDp = 320, heightDp = 260): CalendarLayout {
+/** 위젯 크기(dp)에 맞는 열 폭, 주 높이, 표시할 막대 줄 수. weekCount 는 그 달에 필요한 주 수(4~6) */
+export function calendarLayout(widthDp = 320, heightDp = 260, weekCount = 6): CalendarLayout {
   const m = metrics(widthDp);
   const colW = Math.max(20, Math.floor((widthDp - PAD * 2) / 7));
-  const rowH = Math.floor((heightDp - PAD * 2 - m.headerH - m.dowH) / 6);
-  let lanes = Math.floor((rowH - m.numH - m.moreH) / m.laneH);
+  const rowH = Math.floor((heightDp - PAD * 2 - m.headerH - m.dowH) / weekCount);
+  const room = rowH - m.numH - m.moreH;
+  const bigH = Math.round(13 * m.bs);
+  const big = Math.floor(room / bigH) >= 3; // 세 줄을 넣고도 남으면 막대와 글씨를 키운다
+  const laneH = big ? bigH : m.laneH;
+  let lanes = Math.floor(room / laneH);
   let more = true;
   if (lanes < 1 && rowH - m.numH >= m.laneH) { lanes = 1; more = false; } // 빠듯하면 "+N" 줄을 포기하고 막대 1줄은 보이게
-  return { colW, rowH, lanes: Math.max(0, Math.min(3, lanes)), more };
+  return { colW, rowH, lanes: Math.max(0, Math.min(4, lanes)), laneH, barFs: big ? 9 * m.bs : m.barFs, more };
 }
 
 interface Props {
@@ -55,20 +59,26 @@ interface Props {
 export function CalendarWidget({ state, monthOffset = 0, now = new Date(), widthDp, heightDp, mode = 'light' }: Props) {
   const c = PALETTE[mode];
   const m = metrics(widthDp);
-  const { colW, rowH, lanes, more } = calendarLayout(widthDp, heightDp);
   const cur = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
   const grid = monthGrid(cur.getFullYear(), cur.getMonth());
-  const weeks = chunkWeeks(grid);
-  const occ = expand(visibleEvents(state), grid[0], new Date(grid[41].getFullYear(), grid[41].getMonth(), grid[41].getDate() + 1));
+  // 이 달 날짜가 하나도 없는 마지막 주는 빼고, 그만큼 칸을 크게 쓴다
+  const weeks = chunkWeeks(grid).filter((w) => w.some((d) => d.getMonth() === cur.getMonth()));
+  const layout = calendarLayout(widthDp, heightDp, weeks.length);
+  const { colW } = layout;
+  const days = weeks.flat();
+  const last = days[days.length - 1];
+  const occ = expand(visibleEvents(state), grid[0], new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1));
   const rowW = colW * 7;
-  const scope = state.activeProfileId ? state.profiles.find((p) => p.id === state.activeProfileId)?.name : undefined;
+  const wide = (widthDp ?? 330) >= 300; // 좁으면 제목을 눌러 이번 달로 간다
+  const back = monthOffset !== 0 && wide;
+  const scope = state.activeProfileId && !(back && (widthDp ?? 330) < 400) ? state.profiles.find((p) => p.id === state.activeProfileId)?.name : undefined;
 
   return (
     <FlexWidget
       clickAction="OPEN_APP"
       style={{ height: 'match_parent', width: 'match_parent', backgroundColor: c.bg, borderRadius: 24, padding: PAD, flexDirection: 'column' }}
     >
-      {/* 헤더: ‹ 2026년 11월 › · 오늘 일정으로 전환 · 일정 추가 (위젯이 커지면 함께 커짐) */}
+      {/* 헤더: ‹ 2026년 11월 › · (다른 달이면) 오늘 · 목록으로 전환 · 일정 추가 (위젯이 커지면 함께 커짐) */}
       <FlexWidget style={{ width: rowW, height: m.headerH, flexDirection: 'row', alignItems: 'center' }}>
         <Btn action="PREV_MONTH" label="이전 달" text="‹" c={c} m={m} />
         <FlexWidget clickAction="GO_TODAY" accessibilityLabel="이번 달로 이동" style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2 }}>
@@ -77,12 +87,8 @@ export function CalendarWidget({ state, monthOffset = 0, now = new Date(), width
         </FlexWidget>
         <Btn action="NEXT_MONTH" label="다음 달" text="›" c={c} m={m} />
         <FlexWidget style={{ flex: 1 }} />
-        <FlexWidget
-          clickAction="TOGGLE_MODE" accessibilityLabel="오늘 일정 보기로 전환"
-          style={{ height: m.pillH, paddingHorizontal: m.pillPad, borderRadius: Math.round(m.pillH / 2), backgroundColor: c.soft, alignItems: 'center', justifyContent: 'center', marginRight: 6 }}
-        >
-          <TextWidget text="오늘" style={{ fontSize: m.pillFs, fontWeight: 'bold', color: c.primary }} />
-        </FlexWidget>
+        {back ? <Pill action="GO_TODAY" label="이번 달로 이동" text="오늘" c={c} m={m} /> : null}
+        <Pill action="TOGGLE_MODE" label="일정 목록 보기로 전환" text="목록" c={c} m={m} />
         <FlexWidget
           clickAction="OPEN_URI" clickActionData={{ uri: 'calendarapp://event/new' }} accessibilityLabel="일정 추가"
           style={{ width: m.plus, height: m.plus, borderRadius: Math.round(m.plus / 2), backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' }}
@@ -103,7 +109,7 @@ export function CalendarWidget({ state, monthOffset = 0, now = new Date(), width
       {/* 주 단위 행: 날짜 숫자 줄 + 일정 막대 줄들 */}
       {weeks.map((week, wi) => {
         const segs = layoutWeek(occ, week[0]);
-        return <Week key={wi} week={week} segs={segs} month={cur.getMonth()} now={now} colW={colW} rowH={rowH} lanes={lanes} more={more}
+        return <Week key={wi} week={week} segs={segs} month={cur.getMonth()} now={now} layout={layout}
           showLunar={!!state.showLunar} state={state} c={c} m={m} mode={mode} />;
       })}
     </FlexWidget>
@@ -120,15 +126,38 @@ function Btn({ action, label, text, c, m }: { action: string; label: string; tex
   );
 }
 
-function Week({ week, segs, month, now, colW, rowH, lanes, more, showLunar, state, c, m, mode }: {
-  week: Date[]; segs: Seg[]; month: number; now: Date; colW: number; rowH: number; lanes: number; more: boolean; showLunar: boolean; state: AppState; c: Pal; m: M; mode: WidgetTheme;
+function Pill({ action, label, text, c, m }: { action: string; label: string; text: string; c: Pal; m: M }) {
+  return (
+    <FlexWidget
+      clickAction={action} accessibilityLabel={label}
+      style={{ height: m.pillH, paddingHorizontal: m.pillPad, borderRadius: Math.round(m.pillH / 2), backgroundColor: c.soft, alignItems: 'center', justifyContent: 'center', marginRight: 6 }}
+    >
+      <TextWidget text={text} style={{ fontSize: m.pillFs, fontWeight: 'bold', color: c.primary }} />
+    </FlexWidget>
+  );
+}
+
+function Week({ week, segs, month, now, layout, showLunar, state, c, m, mode }: {
+  week: Date[]; segs: Seg[]; month: number; now: Date; layout: CalendarLayout; showLunar: boolean; state: AppState; c: Pal; m: M; mode: WidgetTheme;
 }) {
+  const { colW, rowH, lanes, laneH, barFs, more } = layout;
   const rowW = colW * 7;
   const hidden = hiddenPerDay(segs, lanes);
   const laneSegs: Seg[][] = Array.from({ length: lanes }, () => []);
   for (const s of segs) if (s.lane < lanes) laneSegs[s.lane].push(s);
 
   return (
+    <OverlapWidget style={{ width: rowW, height: rowH }}>
+    {/* 아래층: 날짜 칸 전체가 눌려 그 날이 앱에서 열린다. 오늘 칸은 옅은 배경 */}
+    <FlexWidget style={{ width: rowW, height: rowH, flexDirection: 'row' }}>
+      {week.map((d, i) => (
+        <FlexWidget
+          key={i} clickAction="OPEN_URI" clickActionData={{ uri: `calendarapp://day/${dayKey(d)}` }} accessibilityLabel={`${d.getMonth() + 1}월 ${d.getDate()}일 열기`}
+          style={{ width: colW, height: rowH, borderRadius: 6, backgroundColor: sameDay(d, now) ? c.soft : '#00000000' }}
+        />
+      ))}
+    </FlexWidget>
+    {/* 위층: 날짜 숫자와 일정 막대. 막대를 누르면 그 일정이 열린다 */}
     <FlexWidget style={{ width: rowW, height: rowH, flexDirection: 'column' }}>
       {/* 날짜 숫자 */}
       <FlexWidget style={{ width: rowW, height: m.numH, flexDirection: 'row' }}>
@@ -140,7 +169,7 @@ function Week({ week, segs, month, now, colW, rowH, lanes, more, showLunar, stat
           const l = showLunar ? solarToLunar(d) : null;
           const dots = lanes === 0 ? segs.filter((s) => s.startCol <= i && s.endCol >= i).slice(0, 1) : [];
           return (
-            <FlexWidget key={i} clickAction="OPEN_APP" style={{ width: colW, height: m.numH, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
+            <FlexWidget key={i} style={{ width: colW, height: m.numH, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
               <FlexWidget style={{ width: m.circW, height: m.circH, borderRadius: Math.round(m.circH / 2), backgroundColor: today ? c.primary : '#00000000', alignItems: 'center', justifyContent: 'center' }}>
                 <TextWidget text={String(d.getDate())} style={{ fontSize: m.numFs, fontWeight: today ? 'bold' : 'normal', color: today ? (mode === 'light' ? '#FFFFFF' : '#0B0C10') : base }} />
               </FlexWidget>
@@ -161,7 +190,7 @@ function Week({ week, segs, month, now, colW, rowH, lanes, more, showLunar, stat
         let cursor = 0;
         lane.sort((a, b) => a.startCol - b.startCol).forEach((sg, k) => {
           const gap = (sg.startCol - cursor) * colW;
-          if (gap > 0) items.push(<FlexWidget key={`g${k}`} style={{ width: gap, height: m.laneH }} />);
+          if (gap > 0) items.push(<FlexWidget key={`g${k}`} style={{ width: gap, height: laneH }} />);
           const mL = sg.fromPrev ? 0 : 1, mR = sg.toNext ? 0 : 1;
           const bg = eventColor(sg.occ.event, state.profiles) as Hex;
           items.push(
@@ -169,19 +198,19 @@ function Week({ week, segs, month, now, colW, rowH, lanes, more, showLunar, stat
               key={`b${k}`} clickAction="OPEN_URI" clickActionData={{ uri: `calendarapp://event/${sg.occ.event.id}` }}
               accessibilityLabel={sg.occ.event.title}
               style={{
-                width: (sg.endCol - sg.startCol + 1) * colW - mL - mR, height: m.laneH - 1, marginLeft: mL, marginRight: mR, marginBottom: 1,
+                width: (sg.endCol - sg.startCol + 1) * colW - mL - mR, height: laneH - 1, marginLeft: mL, marginRight: mR, marginBottom: 1,
                 backgroundColor: bg, overflow: 'hidden', justifyContent: 'center', paddingHorizontal: 3,
                 borderTopLeftRadius: sg.fromPrev ? 0 : 3, borderBottomLeftRadius: sg.fromPrev ? 0 : 3,
                 borderTopRightRadius: sg.toNext ? 0 : 3, borderBottomRightRadius: sg.toNext ? 0 : 3,
               }}
             >
-              <TextWidget text={sg.occ.event.title} maxLines={1} truncate="END" style={{ fontSize: m.barFs, fontWeight: 'bold', color: textColorOn(bg) as Hex }} />
+              <TextWidget text={sg.occ.event.title} maxLines={1} truncate="END" style={{ fontSize: barFs, fontWeight: 'bold', color: textColorOn(bg) as Hex }} />
             </FlexWidget>,
           );
           cursor = sg.endCol + 1;
         });
-        if (cursor < 7) items.push(<FlexWidget key="t" style={{ width: (7 - cursor) * colW, height: m.laneH }} />);
-        return <FlexWidget key={li} style={{ width: rowW, height: m.laneH, flexDirection: 'row' }}>{items}</FlexWidget>;
+        if (cursor < 7) items.push(<FlexWidget key="t" style={{ width: (7 - cursor) * colW, height: laneH }} />);
+        return <FlexWidget key={li} style={{ width: rowW, height: laneH, flexDirection: 'row' }}>{items}</FlexWidget>;
       })}
 
       {/* 가려진 일정 +N */}
@@ -195,5 +224,6 @@ function Week({ week, segs, month, now, colW, rowH, lanes, more, showLunar, stat
         </FlexWidget>
       ) : null}
     </FlexWidget>
+    </OverlapWidget>
   );
 }

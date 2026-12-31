@@ -6,11 +6,11 @@ export async function refreshWidgets(state: AppState) {
   if (Platform.OS !== 'android') return;
   try {
     const { requestWidgetUpdate } = await import('react-native-android-widget');
-    const { buildWidget } = await import('./render');
+    const { buildWidget, once } = await import('./render');
     const { loadView } = await import('./state');
     await requestWidgetUpdate({
       widgetName: 'AgendaWidget',
-      renderWidget: async (info) => buildWidget(state, await loadView(info.widgetId), info),
+      renderWidget: async (info) => once(buildWidget(state, await loadView(info.widgetId), info)),
     });
   } catch {
     /* Expo Go 등 네이티브 모듈이 없는 환경에서는 무시 */

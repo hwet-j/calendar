@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { WidgetTaskHandlerProps } from 'react-native-android-widget';
 import { initialState, STORAGE_KEY } from '../lib/store';
-import { buildWidget } from './render';
+import { buildWidget, once } from './render';
 import { applyAction, clearView, loadView, saveView } from './state';
 
 export async function loadState() {
@@ -24,12 +24,14 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
     case 'WIDGET_UPDATE':
     case 'WIDGET_RESIZED':
     case 'WIDGET_CLICK': {
-      let view = await loadView(widgetId);
+      const [saved, state] = await Promise.all([loadView(widgetId), loadState()]);
+      let view = saved;
       if (props.widgetAction === 'WIDGET_CLICK') {
         view = applyAction(view, props.clickAction); // 달력 ⇄ 오늘 일정 전환, 이전/다음 달
-        await saveView(widgetId, view);
       }
-      props.renderWidget(buildWidget(await loadState(), view, props.widgetInfo));
+      const saving = view !== saved ? saveView(widgetId, view) : undefined; // 저장이 끝나기를 기다리지 않고 그린다
+      props.renderWidget(once(buildWidget(state, view, props.widgetInfo)));
+      await saving;
       break;
     }
     default:

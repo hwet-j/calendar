@@ -3,7 +3,7 @@ import * as WebBrowser from 'expo-web-browser';
 import Constants from 'expo-constants';
 import React, { useMemo, useState } from 'react';
 import { Alert, Linking, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { R, Theme, useTheme } from '../components/theme';
 import { Button, Row, Section } from '../components/ui';

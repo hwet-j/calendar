@@ -54,7 +54,7 @@ function Sync() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const sub = AppState.addEventListener('change', (st) => {
       clearTimeout(timer);
-      if (st === 'active') timer = setTimeout(() => { rescheduleAll(latest.current.events).catch(() => {}); }, 1500);
+      if (st === 'active') timer = setTimeout(() => { rescheduleAll(latest.current.events, new Date(), { ask: false }).catch(() => {}); }, 1500);
     });
     return () => { clearTimeout(timer); sub.remove(); };
   }, [ready]);

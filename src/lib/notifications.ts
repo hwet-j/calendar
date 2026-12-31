@@ -14,7 +14,8 @@ Notifications.setNotificationHandler({
   }),
 });
 
-export async function ensurePermission(): Promise<boolean> {
+/** ask 가 false 면 확인만 하고 권한 창을 띄우지 않는다 */
+export async function ensurePermission(ask = true): Promise<boolean> {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('reminders', {
       name: '일정 알림', importance: Notifications.AndroidImportance.HIGH,
@@ -22,6 +23,7 @@ export async function ensurePermission(): Promise<boolean> {
   }
   const cur = await Notifications.getPermissionsAsync();
   if (cur.granted) return true;
+  if (!ask || cur.canAskAgain === false) return false;
   return (await Notifications.requestPermissionsAsync()).granted;
 }
 
@@ -39,17 +41,18 @@ let booked = ''; // 이번 실행에서 마지막으로 끝까지 예약한 내�
  * 모든 예약을 지우고 앞으로 올 알림을 다시 예약 (반복 일정은 개별 발생으로 펼침).
  * 호출이 겹쳐도 한 번에 하나씩만 실행하고, 더 새로운 요청이 들어오면 이전 요청은 중간에 멈춘다
  * (그렇지 않으면 이전 상태의 알림이 뒤늦게 예약돼 "지운 알림이 울리는" 문제가 생긴다).
+ * 앱으로 돌아올 때는 ask: false 로 부른다 (권한 창이 닫혀도 '돌아옴'이라, 물으면 거부할 때마다 다시 묻게 된다).
  */
-export function rescheduleAll(events: CalEvent[], now = new Date()): Promise<number> {
+export function rescheduleAll(events: CalEvent[], now = new Date(), { ask = true } = {}): Promise<number> {
   const mine = ++latest;
-  const run = chain.then(() => doReschedule(events, now, () => mine !== latest));
+  const run = chain.then(() => doReschedule(events, now, ask, () => mine !== latest));
   chain = run.catch(() => 0);
   return run;
 }
 
-async function doReschedule(events: CalEvent[], now: Date, superseded: () => boolean): Promise<number> {
+async function doReschedule(events: CalEvent[], now: Date, ask: boolean, superseded: () => boolean): Promise<number> {
   if (superseded()) return 0;
-  if (!(await ensurePermission())) return 0;
+  if (!(await ensurePermission(ask))) return 0;
   if (superseded()) return 0;
   const to = new Date(now.getTime() + LOOKAHEAD_DAYS * DAY);
   const all = expand(events.filter((e) => e.reminderMinutes !== undefined), now, to)

@@ -1,7 +1,7 @@
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 import fs from 'fs';
 import React from 'react';
-import { AgendaWidget, visibleRows } from '../src/widget/AgendaWidget';
+import { AgendaWidget, agendaDays, fitAgenda } from '../src/widget/AgendaWidget';
 import type { AppState, CalEvent } from '../src/lib/types';
 
 const now = new Date(2026, 10, 24, 12, 0);
@@ -26,18 +26,41 @@ function walk(n: unknown, out: { texts: string[]; uris: string[]; tree: unknown 
   if (p.clickActionData?.uri) out.uris.push(p.clickActionData.uri);
   const t = (el.type as { name?: string; })?.name;
   let children = p.children;
-  if (typeof el.type === 'function' && t && !['FlexWidget', 'TextWidget'].includes(t)) {
+  if (typeof el.type === 'function' && t && !['FlexWidget', 'TextWidget', 'OverlapWidget'].includes(t)) {
     children = (el.type as (p: unknown) => unknown)(p); // Item 같은 커스텀 컴포넌트는 펼침
   }
   return { t, props: { ...p, children: undefined }, children: walk(children, out) };
 }
 const render = (el: React.JSX.Element) => { const out = { texts: [] as string[], uris: [] as string[], tree: null as unknown }; out.tree = walk(el, out); return out; };
 
-test('visibleRows는 높이에 비례하고 1~6으로 제한', () => {
-  expect(visibleRows(80)).toBe(1);
-  expect(visibleRows(150)).toBe(1);
-  expect(visibleRows(250)).toBe(3);
-  expect(visibleRows(2000)).toBe(6);
+test('목록 보기: 높이에 들어가는 만큼 날짜별로 담고, 적어도 하나는 보여준다', () => {
+  const days = agendaDays(state, now);
+  expect(days.map((d) => [d.day.getDate(), d.items.length])).toEqual([[24, 2], [25, 1]]);
+  const count = (h: number) => fitAgenda(days, h).days.reduce((n, d) => n + d.items.length, 0);
+  expect([80, 150, 230, 420].map(count)).toEqual([1, 1, 2, 3]);
+  expect(fitAgenda(days, 230).more).toBe(1);
+  // 넣은 만큼은 실제로 높이 안에 들어간다
+  for (const h of [160, 200, 230, 260, 300]) {
+    const f = fitAgenda(days, h);
+    const used = 74 + 14 + f.days.length * 20 + f.days.reduce((n, d) => n + d.items.length, 0) * 46 + (f.more ? 18 : 0);
+    expect(used).toBeLessThanOrEqual(h > 171 ? h : 172);
+  }
+});
+
+test('목록 보기: 오늘 종일 일정과 이어지는 일정도 나오고, 일주일 뒤까지만 보인다', () => {
+  const day = (d: number) => new Date(2026, 10, d).toISOString();
+  const events = [
+    ev('x', 'a', '오늘 종일', 24, 0, { allDay: true, start: day(24), end: day(24) }),
+    ev('y', 'a', '출장', 22, 0, { allDay: true, start: day(22), end: day(26) }),
+    ev('z', 'a', '어제 종일', 23, 0, { allDay: true, start: day(23), end: day(23) }),
+    ev('n', 'a', '밤샘', 24, 23, { end: at(25, 2) }),
+    ev('w', 'a', '다음 주', 30, 9), ev('v', 'a', '너무 먼 일정', 31, 9),
+  ];
+  const { texts, uris } = render(<AgendaWidget state={{ ...state, events }} now={now} heightDp={600} />);
+  expect(texts).toEqual(expect.arrayContaining(['오늘', '오늘 종일', '출장', '종일 · 11/22–11/26 · 나', '23:00–11/25 02:00 · 나', '11월 30일 (월)', '다음 주']));
+  expect(texts).not.toContain('어제 종일');
+  expect(texts).not.toContain('너무 먼 일정');
+  expect(uris).toContain('calendarapp://day/2026-11-30');
 });
 
 test('전체 보기: visible 프로필만, 지난 일정 제외, 내일 표기', () => {
@@ -48,7 +71,8 @@ test('전체 보기: visible 프로필만, 지난 일정 제외, 내일 표기',
   expect(texts).toContain('내일 회의');
   expect(texts).not.toContain('지난 일정');
   expect(texts).not.toContain('가족 행사'); // visible=false 프로필
-  expect(texts.some((t) => t.startsWith('내일 10:00'))).toBe(true);
+  expect(texts).toContain('내일 · 11월 25일 (수)');
+  expect(texts).toContain('10:00–11:00 · 나');
 });
 
 test('프로필 선택 시 해당 프로필만 (숨김 프로필이어도 표시)', () => {
@@ -66,7 +90,7 @@ test('높이가 작으면 "+N개 더 보기", 일정 탭 시 상세로 딥링크
 
 test('일정이 없으면 빈 상태 문구', () => {
   const { texts } = render(<AgendaWidget state={{ ...state, events: [] }} now={now} />);
-  expect(texts).toContain('예정된 일정이 없어요');
+  expect(texts).toContain('일주일 안에 일정이 없어요');
 });
 
 if (process.env.WIDGET_DUMP) {
@@ -108,23 +132,28 @@ test('위젯 크기에 따라 열 폭·막대 줄 수 결정', () => {
   expect(calendarLayout(320, 260)).toMatchObject({ lanes: 1, more: false }); // 빠듯하면 막대 1줄, +N 생략
   expect(calendarLayout(320, 420)).toMatchObject({ lanes: 3, more: true });  // 큰 위젯은 3줄 + 가려진 개수
   expect(calendarLayout(320, 180).lanes).toBe(0);   // 작은 위젯은 막대 대신 점
+  expect(calendarLayout(330, 420, 5)).toMatchObject({ lanes: 3, laneH: 13 }); // 다섯 주인 달은 칸이 커져 막대와 글씨도 커진다
+  expect(calendarLayout(320, 260, 5)).toMatchObject({ lanes: 1, more: true });
   expect(calendarLayout(undefined, undefined).colW).toBeGreaterThan(0);
 });
 
-test('달력 위젯: 제목·요일·42칸 날짜·막대 제목·딥링크', () => {
+test('달력 위젯: 제목·요일·필요한 주만·막대 제목·딥링크', () => {
   const { texts, uris } = render(<CalendarWidget state={calState} now={now} widthDp={330} heightDp={420} />);
   expect(texts).toContain('2026년 11월');
   for (const d of ['일', '월', '화', '수', '목', '금', '토']) expect(texts).toContain(d);
-  expect(texts.filter((t) => /^\d+$/.test(t))).toHaveLength(42);
+  expect(texts.filter((t) => /^\d+$/.test(t))).toHaveLength(35); // 11월은 다섯 주
+  expect(render(<CalendarWidget state={calState} now={now} monthOffset={-6} widthDp={330} heightDp={420} />).texts.filter((t) => /^\d+$/.test(t))).toHaveLength(42); // 2026년 5월은 여섯 주
+  expect(uris.filter((u) => u.startsWith('calendarapp://day/'))).toHaveLength(35);
+  expect(uris).toContain('calendarapp://day/2026-11-24');
   expect(texts).toContain('프로젝트');
   expect(texts.filter((t) => t === '가족 여행')).toHaveLength(2); // 주 경계를 넘어 두 주에 걸쳐 그려짐
   expect(uris).toEqual(expect.arrayContaining(['calendarapp://event/new', 'calendarapp://event/t', 'calendarapp://event/p']));
 });
 
 test('달력 위젯: 각 막대 줄의 폭 합계가 정확히 7칸 (어긋남 없음) + 이어짐 모서리', () => {
-  const w = 330, layout = calendarLayout(w, 420);
+  const w = 330, layout = calendarLayout(w, 420, 5);
   const { tree } = render(<CalendarWidget state={calState} now={now} widthDp={w} heightDp={420} />);
-  const laneRows = nodes(tree).filter((n) => n.t === 'FlexWidget' && n.props?.style?.height === 11 && n.props?.style?.flexDirection === 'row');
+  const laneRows = nodes(tree).filter((n) => n.t === 'FlexWidget' && n.props?.style?.height === layout.laneH && n.props?.style?.flexDirection === 'row');
   expect(laneRows.length).toBeGreaterThan(0);
   for (const row of laneRows) {
     const sum = kids(row).reduce((a, k) => a + Number(k.props?.style?.width ?? 0) + Number(k.props?.style?.marginLeft ?? 0) + Number(k.props?.style?.marginRight ?? 0), 0);
@@ -164,7 +193,11 @@ test('buildWidget: 모드에 따라 달력/오늘 일정을 만들고 서로 전
   const cal = buildWidget(calState, { mode: 'calendar', monthOffset: 0 }, { width: 330, height: 420 }, now);
   const agenda = buildWidget(calState, { mode: 'agenda', monthOffset: 0 }, { width: 330, height: 420 }, now);
   const calTexts = render(cal.light).texts, agTexts = render(agenda.light).texts;
-  expect(calTexts).toContain('오늘');   // 달력 모드의 전환 버튼 = 오늘 일정으로
+  expect(calTexts).toContain('목록');   // 달력 모드의 전환 버튼 = 일정 목록으로
+  expect(calTexts).not.toContain('오늘'); // 이번 달을 볼 때는 돌아갈 곳이 없다
+  const away = (width: number) => render(buildWidget(calState, { mode: 'calendar', monthOffset: 2 }, { width, height: 420 }, now).light).texts;
+  expect(away(330)).toContain('오늘');  // 다른 달이면 이번 달로 돌아오는 버튼
+  expect(away(250)).not.toContain('오늘'); // 좁으면 버튼이 넘치지 않게 뺀다
   expect(agTexts).toContain('달력');    // 오늘 일정 모드의 전환 버튼 = 달력으로
   expect(calTexts).toContain('2026년 11월');
   expect(agTexts).toContain('화요일');
@@ -177,6 +210,8 @@ test('위젯마다 보기 상태를 따로 저장·복원, 삭제하면 기본�
   await saveView(12, { mode: 'calendar', monthOffset: -1 });
   expect(await loadView(11)).toEqual({ mode: 'agenda', monthOffset: 3 });
   expect(await loadView(12)).toEqual({ mode: 'calendar', monthOffset: -1 });
+  // 다른 달을 보던 상태는 다음 날 이번 달로 돌아온다. 보기(목록/달력)는 남는다
+  expect(await loadView(11, new Date(Date.now() + 86400000))).toEqual({ mode: 'agenda', monthOffset: 0 });
   await clearView(11);
   expect(await loadView(11)).toEqual(DEFAULT_VIEW);
 });
@@ -191,6 +226,9 @@ if (process.env.WIDGET_DUMP) {
     variants.push(['cal-black-330', calState, 330, 420, 'black'], ['cal-light-330x300', calState, 330, 300, 'light'], ['cal-light-530', calState, 530, 520, 'light'], ['cal-black-530', calState, 530, 520, 'black']);
     for (const [name, st, w, h, mode] of variants)
       fs.writeFileSync(`${process.env.WIDGET_DUMP}/${name}.json`, JSON.stringify({ w, h, tree: render(<CalendarWidget state={st} now={now} widthDp={w} heightDp={h} mode={mode} />).tree }));
+    for (const [h, theme] of [[420, 'light'], [420, 'dark']] as const)
+      fs.writeFileSync(`${process.env.WIDGET_DUMP}/agenda-${theme}-${h}.json`, JSON.stringify({ w: 330, h, tree: render(buildWidget({ ...calState, theme }, { mode: 'agenda', monthOffset: 0 }, { width: 330, height: h }, now).light).tree }));
+    fs.writeFileSync(`${process.env.WIDGET_DUMP}/cal-next-330.json`, JSON.stringify({ w: 330, h: 420, tree: render(buildWidget(lunarState, { mode: 'calendar', monthOffset: 1 }, { width: 330, height: 420 }, now).light).tree }));
     fs.writeFileSync(`${process.env.WIDGET_DUMP}/agenda-toggle.json`, JSON.stringify({ w: 330, h: 260, tree: render(buildWidget(calState, { mode: 'agenda', monthOffset: 0 }, { width: 330, height: 260 }, now).light).tree }));
   });
 }
@@ -228,9 +266,9 @@ test('달력 위젯 헤더: 위젯이 커지면 년월·화살표·버튼이 함
 
 test('넓은 위젯에서도 막대 줄의 폭 합계가 정확히 7칸', () => {
   for (const w of [330, 420, 530]) {
-    const m = metrics(w), layout = calendarLayout(w, 520);
+    const layout = calendarLayout(w, 520, 5);
     const { tree } = render(<CalendarWidget state={calState} now={now} widthDp={w} heightDp={520} />);
-    const rows = nodes(tree).filter((n) => n.t === 'FlexWidget' && n.props?.style?.height === m.laneH && n.props?.style?.flexDirection === 'row');
+    const rows = nodes(tree).filter((n) => n.t === 'FlexWidget' && n.props?.style?.height === layout.laneH && n.props?.style?.flexDirection === 'row');
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
       const sum = kids(row).reduce((a, k) => a + Number(k.props?.style?.width ?? 0) + Number(k.props?.style?.marginLeft ?? 0) + Number(k.props?.style?.marginRight ?? 0), 0);

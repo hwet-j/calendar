@@ -53,3 +53,15 @@ test('예약 범위 밖 알림이 있으면 그 하루 전에 앱을 열어 달�
   expect(scheduled.map((s) => s.content.title)).toEqual(['가까운', '일정 알림을 이어서 예약해 주세요']);
   expect(scheduled[1].trigger.date).toEqual(new Date(2027, 2, 9, 11, 50));
 });
+
+test('예약할 내용이 그대로면 지우고 다시 예약하지 않는다', async () => {
+  const cancel = N.cancelAllScheduledNotificationsAsync as jest.Mock;
+  const events = [ev('same', '그대로')];
+  await rescheduleAll(events, now);
+  const before = cancel.mock.calls.length;
+  await rescheduleAll([...events, ev('quiet', '알림 없는 일정', { reminderMinutes: undefined })], now);
+  expect(cancel.mock.calls.length).toBe(before);
+  expect(scheduled.map((s) => s.content.title)).toEqual(['그대로']);
+  await rescheduleAll([ev('same', '바뀐 제목')], now);
+  expect(scheduled.map((s) => s.content.title)).toEqual(['바뀐 제목']);
+});

@@ -11,15 +11,20 @@ export interface WidgetViewState {
 export const DEFAULT_VIEW: WidgetViewState = { mode: 'calendar', monthOffset: 0 };
 const key = (id: number) => `calendar-app/widget/${id}`;
 
-export async function loadView(widgetId: number): Promise<WidgetViewState> {
+const dayOf = (d: Date) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+
+/** 다른 달을 보던 상태는 그날만 기억한다. 날이 바뀌면 이번 달로 돌아온다 */
+export async function loadView(widgetId: number, now = new Date()): Promise<WidgetViewState> {
   try {
     const raw = await AsyncStorage.getItem(key(widgetId));
-    return raw ? { ...DEFAULT_VIEW, ...JSON.parse(raw) } : DEFAULT_VIEW;
+    if (!raw) return DEFAULT_VIEW;
+    const { day, ...v } = JSON.parse(raw) as Partial<WidgetViewState> & { day?: string };
+    return { ...DEFAULT_VIEW, ...v, ...(day === dayOf(now) ? {} : { monthOffset: 0 }) };
   } catch {
     return DEFAULT_VIEW;
   }
 }
-export const saveView = (widgetId: number, v: WidgetViewState) => AsyncStorage.setItem(key(widgetId), JSON.stringify(v)).catch(() => {});
+export const saveView = (widgetId: number, v: WidgetViewState, now = new Date()) => AsyncStorage.setItem(key(widgetId), JSON.stringify({ ...v, day: dayOf(now) })).catch(() => {});
 export const clearView = (widgetId: number) => AsyncStorage.removeItem(key(widgetId)).catch(() => {});
 
 /** 위젯 안의 버튼 동작을 보기 상태에 반영 (순수 함수) */

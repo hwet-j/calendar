@@ -1,8 +1,8 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Animated, AppState, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { R, Theme, useTheme } from '../components/theme';
 import { JumpSheet } from '../components/JumpSheet';
@@ -20,13 +20,26 @@ import type { Occurrence } from '../lib/types';
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
+/** 이 주에 든 날짜면 그대로, 아니면 null. 고른 날짜가 바뀔 때 관계없는 주는 다시 그리지 않게 한다 */
+const inWeek = (week: Date[], d: Date | null) => (d && week.some((x) => sameDay(x, d)) ? d : null);
+
+/** 오늘. 날짜가 바뀐 뒤 앱으로 돌아오면 새 값이 된다 */
+function useToday() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') setNow((p) => (sameDay(p, new Date()) ? p : new Date())); });
+    return () => sub.remove();
+  }, []);
+  return now;
+}
+
 export default function Home() {
   const t = useTheme();
   const s = useMemo(() => styles(t), [t]);
   const insets = useSafeAreaInsets();
   const { state, shown, setActive } = useStore();
   const showLunar = !!state.showLunar;
-  const now = new Date();
+  const now = useToday();
   const [cursor, setCursor] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
   const [sel, setSel] = useState(now);
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -37,6 +50,7 @@ export default function Home() {
     if (!m) return;
     const d = new Date(+m[1], +m[2] - 1, +m[3]);
     setCursor(new Date(d.getFullYear(), d.getMonth(), 1)); setSel(d);
+    router.setParams({ date: undefined }); // 위젯에서 같은 날짜를 다시 눌러도 열리게 지운다
   }, [dateParam]);
   const { copyOn, move: moveEvt } = useEventActions();
   // ---- 일정 카드를 길게 눌러 끌어서 다른 날짜 칸에 놓기 (복사/이동 확인)
@@ -54,21 +68,19 @@ export default function Home() {
   const grid = useMemo(() => monthGrid(cursor.getFullYear(), cursor.getMonth()), [cursor]);
   const lunarOf = useMemo(() => {
     const m = new Map<string, ReturnType<typeof solarToLunar>>();
-    for (const d of grid) m.set(dayKey(d), solarToLunar(d));
+    if (showLunar) for (const d of grid) m.set(dayKey(d), solarToLunar(d));
     return m;
-  }, [grid]);
+  }, [grid, showLunar]);
   const weeks = useMemo(() => chunkWeeks(grid), [grid]);
   // 주마다 막대 3줄 + "+N" 줄. 화면이 작아도 달력과 일정 목록이 함께 스크롤되므로 높이는 고정
   const maxLanes = 2; // 달력 높이를 줄여 아래 일정 목록이 위로 올라오게 (이전 3)
   const weekH = NUM_H + maxLanes * LANE_H + MORE_H;
   const occ = useMemo(() => expand(shown, grid[0], new Date(grid[41].getTime() + 86400000)), [shown, grid]);
   const weekSegs = useMemo(() => weeks.map((w) => layoutWeek(occ, w[0])), [weeks, occ]);
-  const byDay = useMemo(() => {
-    const m = new Map<string, typeof occ>();
-    for (const d of grid) m.set(dayKey(d), onDay(occ, d));
-    return m;
-  }, [occ, grid]);
-  const list = byDay.get(dayKey(sel)) ?? onDay(expand(shown, sel, new Date(sel.getTime() + 86400000)), sel);
+  const list = useMemo(
+    () => onDay(sel >= grid[0] && sel < new Date(grid[41].getTime() + 86400000) ? occ : expand(shown, sel, new Date(sel.getTime() + 86400000)), sel),
+    [occ, grid, shown, sel],
+  );
 
   const selLunar = solarToLunar(sel);
   const selHoliday = holidayOf(sel);
@@ -137,7 +149,8 @@ export default function Home() {
   const jumpTo = (d: Date) => { setCursor(new Date(d.getFullYear(), d.getMonth(), 1)); setSel(d); };
   const goToday = () => { setCursor(new Date(now.getFullYear(), now.getMonth(), 1)); setSel(now); };
   const tap = () => Haptics.selectionAsync().catch(() => {});
-  const swipe = useMonthSwipe((n) => { tap(); move(n); });
+  const swipe = useMonthSwipe(cursor.getTime(), (n) => { tap(); move(n); });
+  const select = useCallback((d: Date) => { Haptics.selectionAsync().catch(() => {}); setSel(d); }, []);
   const isThisMonth = cursor.getFullYear() === now.getFullYear() && cursor.getMonth() === now.getMonth();
   const atToday = isThisMonth && sameDay(sel, now);
 
@@ -185,8 +198,8 @@ export default function Home() {
         <View ref={gridRef} collapsable={false}>
         {weeks.map((week, wi) => (
           <WeekRow key={wi} week={week} segs={weekSegs[wi]} maxLanes={maxLanes} height={weekH}
-            month={cursor.getMonth()} sel={sel} now={now} showLunar={showLunar} lunarOf={lunarOf}
-            profiles={state.profiles} hover={hover} onSelect={(d) => { tap(); setSel(d); }} />
+            month={cursor.getMonth()} sel={inWeek(week, sel)} now={now} showLunar={showLunar} lunarOf={lunarOf}
+            profiles={state.profiles} hover={inWeek(week, hover)} onSelect={select} />
         ))}
         </View>
       </Animated.View>

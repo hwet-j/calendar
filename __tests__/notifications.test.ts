@@ -74,3 +74,23 @@ test('일정이 그대로여도 날이 지나 다시 부르면 범위에 들어�
   await rescheduleAll(events, new Date(2027, 1, 1, 8));
   expect(scheduled.map((s) => s.content.title)).toEqual(['먼 일정']);
 });
+
+test('알림 권한: 앱으로 돌아올 때는 묻지 않고, 더 물을 수 없으면 요청하지 않는다', async () => {
+  const get = N.getPermissionsAsync as jest.Mock, ask = N.requestPermissionsAsync as jest.Mock;
+  const events = [ev('perm', '권한 시험')];
+  ask.mockClear();
+  ask.mockResolvedValue({ granted: false });
+  get.mockResolvedValue({ granted: false, canAskAgain: true });
+  await rescheduleAll(events, now); // 처음에는 한 번 묻는다
+  expect(ask).toHaveBeenCalledTimes(1);
+  for (let i = 0; i < 5; i++) await rescheduleAll(events, now, { ask: false });
+  expect(ask).toHaveBeenCalledTimes(1);
+  get.mockResolvedValue({ granted: false, canAskAgain: false });
+  await rescheduleAll(events, now);
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(scheduled).toEqual([]);
+  get.mockResolvedValue({ granted: true }); // 설정에서 켜고 돌아오면 묻지 않고 예약된다
+  await rescheduleAll(events, now, { ask: false });
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(scheduled.map((x) => x.content.title)).toEqual(['권한 시험']);
+});

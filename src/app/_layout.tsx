@@ -12,6 +12,7 @@ import { writeAssistantSnapshot } from '../lib/assistantShare';
 import * as G from '../lib/google';
 import { rescheduleAll } from '../lib/notifications';
 import { syncOnce } from '../lib/sync';
+import { MemoProvider, useMemos } from '../lib/memoStore';
 import { StoreProvider, uid, useStore } from '../lib/store';
 import { refreshWidgets } from '../widget/refresh';
 
@@ -19,6 +20,9 @@ function Sync() {
   const { state, ready, updateEvents, setGoogle } = useStore();
   const latest = useRef(state);
   latest.current = state;
+  const { memos, ready: memoReady } = useMemos();
+  const latestMemos = useRef(memos);
+  latestMemos.current = memos;
   const syncing = useRef(false);
 
   // 구글이 연결돼 있으면 앱을 켤 때·다시 앞으로 올 때 조용히 동기화한다(비서가 구글에 넣은 일정이 버튼 없이 나타남).
@@ -79,13 +83,13 @@ function Sync() {
 
   // 자동 백업: 앱을 켤 때와 앞으로 올 때, 화면이 뜬 뒤 여유를 두고 살핀다 (하루 한 번, 켜 둔 경우에만)
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !memoReady) return; // 메모를 못 읽은 채로 메모 없는 백업을 만들지 않는다
     let timer: ReturnType<typeof setTimeout>;
-    const soon = () => { clearTimeout(timer); timer = setTimeout(() => { autoBackup(latest.current.events).catch(() => {}); }, 4000); };
+    const soon = () => { clearTimeout(timer); timer = setTimeout(() => { autoBackup(latest.current.events, latestMemos.current).catch(() => {}); }, 4000); };
     soon();
     const sub = AppState.addEventListener('change', (st) => { if (st === 'active') soon(); });
     return () => { clearTimeout(timer); sub.remove(); };
-  }, [ready]);
+  }, [ready, memoReady]);
 
   // 앱 테마를 고정하면 네이티브 구성요소(스위치·날짜 선택창·키보드)도 같은 테마로 맞춤. 시스템이면 해제
   const theme = state.theme;
@@ -115,8 +119,10 @@ export default function Root() {
   return (
     <SafeAreaProvider>
       <StoreProvider>
-        <Sync />
-        <Shell />
+        <MemoProvider>
+          <Sync />
+          <Shell />
+        </MemoProvider>
       </StoreProvider>
     </SafeAreaProvider>
   );
@@ -137,8 +143,9 @@ function Shell() {
           contentStyle: { backgroundColor: t.bg },
         }}
       >
-        <Stack.Screen name="index" options={{ headerShown: false }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="event/[id]" options={{ title: '일정', presentation: 'modal' }} />
+        <Stack.Screen name="memo/[id]" options={{ title: '메모', presentation: 'modal' }} />
         <Stack.Screen name="assistant" options={{ headerShown: false, animation: 'none' }} />
         <Stack.Screen name="day/[date]" options={{ headerShown: false, animation: 'none' }} />
         <Stack.Screen name="copy/[id]" options={{ title: '일정 복사' }} />

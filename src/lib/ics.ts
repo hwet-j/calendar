@@ -1,18 +1,15 @@
 import { lunarYearlyStarts } from './dates';
+import { dateOnly, esc, parseDate, unesc, utc } from './icsText';
+import { memoLines, type Memo } from './memo';
 import { parseRule } from './rrule';
 import type { CalEvent, Repeat } from './types';
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const utc = (d: Date) =>
-  `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
-const dateOnly = (d: Date) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
-const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
-const unesc = (s: string) => s.replace(/\\([nN,;\\])/g, (_, c: string) => (c === 'n' || c === 'N' ? '\n' : c));
 const RRULE: Record<Repeat, string | null> = {
   none: null, daily: 'FREQ=DAILY', weekly: 'FREQ=WEEKLY', monthly: 'FREQ=MONTHLY', yearly: 'FREQ=YEARLY',
 };
 
-export function toICS(events: CalEvent[]): string {
+/** memos 는 백업 파일에만 넣는다 (일정 공유에는 넣지 않는다) */
+export function toICS(events: CalEvent[], memos: Memo[] = []): string {
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Calendar App//KO', 'CALSCALE:GREGORIAN'];
   for (const e of events) {
     const s = new Date(e.start), en = new Date(e.end);
@@ -41,16 +38,8 @@ export function toICS(events: CalEvent[]): string {
       lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER:-PT${e.reminderMinutes}M`, `DESCRIPTION:${esc(e.title)}`, 'END:VALARM');
     lines.push('END:VEVENT');
   }
-  lines.push('END:VCALENDAR');
+  lines.push(...memoLines(memos), 'END:VCALENDAR');
   return lines.join('\r\n');
-}
-
-function parseDate(v: string): { d: Date; allDay: boolean } {
-  const m = v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/);
-  if (!m) return { d: new Date(NaN), allDay: false };
-  const [, y, mo, da, h, mi, s, z] = m;
-  if (h === undefined) return { d: new Date(+y, +mo - 1, +da), allDay: true };
-  return { d: z ? new Date(Date.UTC(+y, +mo - 1, +da, +h, +mi, +s)) : new Date(+y, +mo - 1, +da, +h, +mi, +s), allDay: false };
 }
 
 export function fromICS(text: string, profileId: string, newId: () => string): CalEvent[] {

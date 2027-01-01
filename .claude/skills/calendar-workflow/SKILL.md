@@ -8,10 +8,10 @@ Expo Router 앱. 먼저 `AGENTS.md`(Expo API 는 기억 말고 `docs.expo.dev/ve
 
 ## 구조
 - `src/lib/` 도메인 로직(날짜·반복 전개·음력·프로필 필터·ICS·구글 API·알림·저장소 `store.tsx`·`assistantQuery`·`assistantShare`·`prefill`). 로직은 여기에 두고 `__tests__/` 로 검증한다.
-- `src/app/` 화면(홈, `event/`, `profiles`, `settings`, `assistant`, `copy/`). 화면 밖 코드(컴포넌트·훅·유틸)를 `src/app/` 안에 넣지 않는다.
+- `src/app/` 화면(`(tabs)/` 달력·메모, `memo/`, `event/`, `profiles`, `settings`, `assistant`, `copy/`). 화면 밖 코드(컴포넌트·훅·유틸)를 `src/app/` 안에 넣지 않는다.
 - `src/widget/` Android 홈 위젯(`react-native-android-widget`, 달력 ⇄ 오늘 일정). 크기에 따라 헤더·막대 줄 수가 달라지므로 위젯 변경은 `__tests__/widget.test.tsx` 도 같이 본다.
 - `modules/assistant-share/` 로컬 Expo 모듈(Kotlin ContentProvider + 스냅샷 `AssistantSnapshotStore`).
-- 저장은 async-storage(SQLite 아님). `ios/`·`android/` 는 CNG 로 생성되므로 직접 만들거나 고치지 않고 `app.json`/config plugin 으로 설정한다.
+- 저장은 async-storage(SQLite 아님). 메모(`lib/memo.ts`, `lib/memoStore.tsx`)는 일정과 다른 키에 두고, 구글 동기화·일정 공유·비서 스냅샷에 넣지 않는다(백업 .ics 에만). `ios/`·`android/` 는 CNG 로 생성되므로 직접 만들거나 고치지 않고 `app.json`/config plugin 으로 설정한다.
 
 ## 비서 연동 (`calendarapp://assistant?cmd=<URL인코딩 JSON>`)
 - 요청 `{v:1,id,ts,op,…}`: 같은 id·10분 지난 요청은 무시. op 는 `query`+`what:'events'`(기본 오늘~14일, 최대 92일·150건)와 `show`+`date` 뿐.

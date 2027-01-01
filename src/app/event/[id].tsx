@@ -13,6 +13,7 @@ import { shareEvents } from '../../lib/share';
 import { startOfDay } from '../../lib/dates';
 import { applyPrefill, type PrefillParams } from '../../lib/prefill';
 import { fmtLunar, lunarToSolar, solarToLunar } from '../../lib/lunar';
+import { useMemos } from '../../lib/memoStore';
 import { uid, useStore } from '../../lib/store';
 import type { CalEvent, LunarDate, Repeat } from '../../lib/types';
 
@@ -31,7 +32,9 @@ function EventForm() {
   const t = useTheme();
   const s = useMemo(() => styles(t), [t]);
   const insets = useSafeAreaInsets();
-  const { id, date, ...prefill } = useLocalSearchParams<{ id: string; date?: string } & PrefillParams>();
+  /** memo: 메모에서 옮겨 온 경우 그 메모의 id. 일정을 저장하면 메모는 지운다 */
+  const { id, date, memo, ...prefill } = useLocalSearchParams<{ id: string; date?: string; memo?: string } & PrefillParams>();
+  const { deleteMemo } = useMemos();
   const { state, saveEvent, deleteEvent } = useStore();
   const actions = useEventActions();
   const existing = state.events.find((e) => e.id === id);
@@ -136,6 +139,7 @@ function EventForm() {
       }
     }
     saveEvent(out);
+    if (!existing && typeof memo === 'string') deleteMemo(memo);
     leave();
   };
 

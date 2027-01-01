@@ -48,21 +48,23 @@ function MemoForm() {
   /** 마지막으로 저장한 상태: 화면의 값(edit)과 저장된 메모(base) */
   const saved = useRef<{ edit?: Memo; base?: Memo }>({ edit: orig, base: orig });
   /** 바뀐 내용이 있으면 저장한다. 글을 모두 지운 채 닫으면 원래 메모를 그대로 둔다 */
-  const keep = () => {
+  const keep = (closing = false) => {
     const text = m.text.trim();
+    // 새 메모가 앱이 뒤로 갈 때 저장됐는데, 돌아와 글을 다 지우고 닫으면 남기지 않는다
+    if (closing && !text && !orig && saved.current.base) return deleteMemo(m.id);
     if (!text || m === saved.current.edit) return;
     const edit = { ...m, text, updatedAt: new Date().toISOString() }, { base } = saved.current;
     updateMemo(m.id, (cur) => mergeEdit(cur, base, edit, today));
     saved.current = { edit: m, base: edit };
   };
-  const last = useRef<(() => void) | null>(null);
+  const last = useRef<((closing?: boolean) => void) | null>(null);
   useEffect(() => { last.current = keep; });
   const handled = useRef(false);
   // 닫힐 때, 그리고 앱이 뒤로 갈 때 저장한다 (뒤에 있는 동안 안드로이드가 앱을 끌 수 있다)
   useEffect(() => {
-    const flush = () => { if (!handled.current) last.current?.(); };
-    const sub = AppState.addEventListener('change', (st) => { if (st !== 'active') flush(); });
-    return () => { sub.remove(); flush(); };
+    const flush = (closing: boolean) => { if (!handled.current) last.current?.(closing); };
+    const sub = AppState.addEventListener('change', (st) => { if (st !== 'active') flush(false); });
+    return () => { sub.remove(); flush(true); };
   }, []);
 
   const save = () => {

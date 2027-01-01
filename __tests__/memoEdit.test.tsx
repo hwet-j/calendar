@@ -78,3 +78,14 @@ test('적다가 앱이 뒤로 가면 바로 저장하고, 돌아와 이어 써�
   await type('더'); await close();
   expect(cur.memos).toEqual([]);
 });
+
+test('새 메모를 적다가 앱이 뒤로 갔다 온 뒤 글을 다 지우고 닫으면 남지 않는다', async () => {
+  await open([A], { id: 'new' });
+  await type('잘못 적음');
+  await act(async () => { wake.forEach((f) => f('background')); });
+  await type('');
+  await act(async () => { wake.forEach((f) => f('background')); });
+  expect(cur.memos).toHaveLength(2); // 아직 편집 중이므로 지우지 않는다
+  await close();
+  expect(cur.memos.map((m) => m.id)).toEqual(['a']);
+});

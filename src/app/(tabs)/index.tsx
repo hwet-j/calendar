@@ -2,42 +2,39 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, AppState, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { R, Theme, useTheme } from '../components/theme';
-import { JumpSheet } from '../components/JumpSheet';
-import { useMonthSwipe } from '../components/useMonthSwipe';
-import { LANE_H, MORE_H, NUM_H, WeekRow } from '../components/WeekRow';
-import { useEventActions } from '../lib/actions';
-import { asOccurrence, canMove, cellAt, daysBetween } from '../lib/copy';
-import { lastDay, layoutWeek } from '../lib/layout';
-import { chunkWeeks, dayKey, expand, fmtTime, monthGrid, onDay, sameDay } from '../lib/dates';
-import { holidayOf } from '../lib/holidays';
-import { eventColor, profileOf } from '../lib/filter';
-import { fmtLunar, solarToLunar } from '../lib/lunar';
-import { useStore } from '../lib/store';
-import type { Occurrence } from '../lib/types';
+import { R, Theme, useTheme } from '../../components/theme';
+import { JumpSheet } from '../../components/JumpSheet';
+import { MemoRow } from '../../components/MemoRow';
+import { useMonthSwipe } from '../../components/useMonthSwipe';
+import { useToday } from '../../components/useToday';
+import { LANE_H, MORE_H, NUM_H, WeekRow } from '../../components/WeekRow';
+import { useEventActions } from '../../lib/actions';
+import { asOccurrence, canMove, cellAt, daysBetween } from '../../lib/copy';
+import { lastDay, layoutWeek } from '../../lib/layout';
+import { chunkWeeks, dayKey, expand, fmtTime, monthGrid, onDay, sameDay } from '../../lib/dates';
+import { holidayOf } from '../../lib/holidays';
+import { eventColor, profileOf } from '../../lib/filter';
+import { fmtLunar, solarToLunar } from '../../lib/lunar';
+import { markedDays, memosOn, toggleDone, type Memo } from '../../lib/memo';
+import { useMemos } from '../../lib/memoStore';
+import { useStore } from '../../lib/store';
+import type { Occurrence } from '../../lib/types';
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
+const openMemo = (id: string) => router.push({ pathname: '/memo/[id]', params: { id } });
+
 /** 이 주에 든 날짜면 그대로, 아니면 null. 고른 날짜가 바뀔 때 관계없는 주는 다시 그리지 않게 한다 */
 const inWeek = (week: Date[], d: Date | null) => (d && week.some((x) => sameDay(x, d)) ? d : null);
-
-/** 오늘. 날짜가 바뀐 뒤 앱으로 돌아오면 새 값이 된다 */
-function useToday() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') setNow((p) => (sameDay(p, new Date()) ? p : new Date())); });
-    return () => sub.remove();
-  }, []);
-  return now;
-}
 
 export default function Home() {
   const t = useTheme();
   const s = useMemo(() => styles(t), [t]);
   const insets = useSafeAreaInsets();
   const { state, shown, setActive } = useStore();
+  const { memos, ready: memoReady, saveMemo } = useMemos();
   const showLunar = !!state.showLunar;
   const now = useToday();
   const [cursor, setCursor] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
@@ -81,6 +78,11 @@ export default function Home() {
     () => onDay(sel >= grid[0] && sel < new Date(grid[41].getTime() + 86400000) ? occ : expand(shown, sel, new Date(sel.getTime() + 86400000)), sel),
     [occ, grid, shown, sel],
   );
+
+  // 메모가 있는 날짜 칸의 점. 주마다 글자 하나('0101000')로 넘겨, 바뀐 주만 다시 그린다
+  const marks = useMemo(() => { const m = markedDays(memos); return weeks.map((w) => w.map((d) => (m.has(dayKey(d)) ? '1' : '0')).join('')); }, [memos, weeks]);
+  const dayMemos = useMemo(() => memosOn(memos, dayKey(sel)), [memos, sel]);
+  const toggleMemo = useCallback((m: Memo) => { Haptics.selectionAsync().catch(() => {}); saveMemo(toggleDone(m)); }, [saveMemo]);
 
   const selLunar = solarToLunar(sel);
   const selHoliday = holidayOf(sel);
@@ -187,7 +189,7 @@ export default function Home() {
         </Pressable>
       </ScrollView>
 
-      <ScrollView style={{ flex: 1 }} scrollEnabled={!drag} contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}>
+      <ScrollView style={{ flex: 1 }} scrollEnabled={!drag} contentContainerStyle={{ paddingBottom: 96 }}>
       <Animated.View style={[s.calendar, swipe.style]} {...swipe.panHandlers}>
         <View style={s.row}>
           {DOW.map((d, i) => (
@@ -198,7 +200,7 @@ export default function Home() {
         <View ref={gridRef} collapsable={false}>
         {weeks.map((week, wi) => (
           <WeekRow key={wi} week={week} segs={weekSegs[wi]} maxLanes={maxLanes} height={weekH}
-            month={cursor.getMonth()} sel={inWeek(week, sel)} now={now} showLunar={showLunar} lunarOf={lunarOf}
+            month={cursor.getMonth()} sel={inWeek(week, sel)} now={now} showLunar={showLunar} lunarOf={lunarOf} marks={marks[wi]}
             profiles={state.profiles} hover={inWeek(week, hover)} onSelect={select} />
         ))}
         </View>
@@ -211,7 +213,7 @@ export default function Home() {
         {selLunar && <Text style={s.lunarHead}>{fmtLunar(selLunar)}</Text>}
       </View>
       <View style={{ paddingHorizontal: 16, gap: 10 }}>
-        {list.length === 0 && (
+        {list.length === 0 && dayMemos.length === 0 && (
           <View style={s.empty}>
             <Ionicons name="calendar-clear-outline" size={36} color={t.faint} />
             <Text style={s.emptyT}>이 날은 일정이 없어요</Text>
@@ -254,6 +256,13 @@ export default function Home() {
             </Pressable>
           );
         })}
+        {dayMemos.map((m) => <MemoRow key={m.id} memo={m} today={dayKey(now)} onOpen={openMemo} onToggle={toggleMemo} />)}
+        {memoReady && (
+          <Pressable style={s.addLog} onPress={() => router.push({ pathname: '/memo/[id]', params: { id: 'new', kind: 'log', date: dayKey(sel) } })} accessibilityRole="button" accessibilityLabel="이 날 있었던 일 적기">
+            <Ionicons name="create-outline" size={16} color={t.sub} />
+            <Text style={s.manageT}>이 날 있었던 일 적기</Text>
+          </Pressable>
+        )}
       </View>
       </ScrollView>
 
@@ -266,7 +275,7 @@ export default function Home() {
       <JumpSheet visible={jumpOpen} cursor={cursor} events={shown} profiles={state.profiles} onClose={() => setJumpOpen(false)} onJump={jumpTo} />
 
       <Pressable
-        style={[s.settingsFab, { bottom: insets.bottom + 20 }]}
+        style={s.settingsFab}
         onPress={() => router.push('/settings')}
         accessibilityRole="button" accessibilityLabel="설정"
       >
@@ -274,7 +283,7 @@ export default function Home() {
       </Pressable>
 
       <Pressable
-        style={[s.fab, { bottom: insets.bottom + 20 }]}
+        style={s.fab}
         onPress={() => router.push({ pathname: '/event/[id]', params: { id: 'new', date: sel.toISOString() } })}
         accessibilityRole="button" accessibilityLabel="일정 추가"
       >
@@ -318,6 +327,7 @@ const styles = (t: Theme) => StyleSheet.create({
   chipT: { color: t.text, fontWeight: '600', fontSize: 14 },
   manage: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 10, height: 34, borderRadius: R.pill, borderWidth: 1, borderColor: t.line, borderStyle: 'dashed' },
   manageT: { color: t.sub, fontSize: 13, fontWeight: '600' },
+  addLog: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 44, borderRadius: R.md, borderWidth: 1, borderColor: t.line, borderStyle: 'dashed' },
   calendar: { marginHorizontal: 16, backgroundColor: t.card, borderRadius: R.lg, paddingHorizontal: 6, paddingTop: 10, paddingBottom: 6, boxShadow: t.shadow },
   row: { flexDirection: 'row' },
   dow: { flex: 1, textAlign: 'center', color: t.sub, fontSize: 12, fontWeight: '600', paddingBottom: 6 },
@@ -340,6 +350,6 @@ const styles = (t: Theme) => StyleSheet.create({
   metaT: { fontSize: 12, color: t.sub, marginRight: 4, flexShrink: 1 },
   ghost: { position: 'absolute', left: 0, top: 0, width: 140, height: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: R.md, borderLeftWidth: 5, backgroundColor: t.card, boxShadow: t.fabShadow, opacity: 0.95, zIndex: 50, elevation: 8 },
   ghostT: { fontSize: 14, fontWeight: '700', color: t.text },
-  settingsFab: { position: 'absolute', left: 20, width: 48, height: 48, borderRadius: 24, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center', boxShadow: t.fabShadow },
-  fab: { position: 'absolute', right: 20, width: 58, height: 58, borderRadius: 29, backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', boxShadow: t.fabShadow },
+  settingsFab: { position: 'absolute', left: 20, bottom: 20, width: 48, height: 48, borderRadius: 24, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center', boxShadow: t.fabShadow },
+  fab: { position: 'absolute', right: 20, bottom: 20, width: 58, height: 58, borderRadius: 29, backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', boxShadow: t.fabShadow },
 });

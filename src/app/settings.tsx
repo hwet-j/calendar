@@ -10,7 +10,9 @@ import { Button, Row, Section } from '../components/ui';
 import { AutoBackupSection } from '../components/AutoBackupSection';
 import { ThemePicker } from '../components/ThemePicker';
 import * as G from '../lib/google';
-import { pickAndImport, shareEvents } from '../lib/share';
+import { mergeMemos } from '../lib/memo';
+import { useMemos } from '../lib/memoStore';
+import { pickAndImport, shareBackup, shareEvents } from '../lib/share';
 import { syncOnce } from '../lib/sync';
 import { uid, useStore } from '../lib/store';
 import { RELEASES_PAGE, fetchLatestApk, hasNewer, ownBuildNumber, type LatestApk } from '../lib/update';
@@ -29,6 +31,7 @@ export default function Settings() {
   const st = useMemo(() => styles(t), [t]);
   const insets = useSafeAreaInsets();
   const { state, shown, setGoogle, updateEvents, importEvents, setShowLunar, setTheme } = useStore();
+  const { memos, ready: memoReady, importMemos } = useMemos();
   const [busy, setBusy] = useState(false);
   const [upd, setUpd] = useState<LatestApk | null>(null);
   const [updFail, setUpdFail] = useState(false);
@@ -74,15 +77,21 @@ export default function Settings() {
   const disconnect = async () => { await G.saveToken(null); setGoogle({ connected: false }); };
   const doImport = async () => {
     try {
-      const all = await pickAndImport(state.activeProfileId ?? state.profiles[0].id);
-      if (!all) return;
+      const got = await pickAndImport(state.activeProfileId ?? state.profiles[0].id);
+      if (!got) return;
+      const all = got.events;
       // 같은 파일을 다시 가져와도 두 번 생기지 않게: 제목과 시작이 같으면 건너뛴다
       const key = (e: { title: string; start: string }) => `${e.title}|${e.start}`;
       const have = new Set(state.events.map(key));
       const list = all.filter((e) => !have.has(key(e)));
       if (list.length) importEvents(list);
+      const m = mergeMemos(memos, got.memos);
+      if (got.memos.length && !memoReady) Alert.alert('메모는 가져오지 못했어요', '앱을 완전히 닫았다가 다시 열고 한 번 더 해 주세요.');
+      else if (m.added) importMemos(got.memos);
       const dup = all.length - list.length;
-      Alert.alert(list.length ? `${list.length}개 일정을 가져왔어요` : '새로 가져온 일정이 없어요', dup ? `이미 있는 일정 ${dup}개는 건너뛰었어요.` : list.length ? undefined : '파일에서 일정을 찾지 못했어요. .ics 파일인지 확인해 주세요.');
+      const added = [list.length ? `일정 ${list.length}개` : '', memoReady && m.added ? `메모 ${m.added}개` : ''].filter(Boolean).join(', ');
+      const skipped = [dup ? `일정 ${dup}개` : '', m.dup ? `메모 ${m.dup}개` : ''].filter(Boolean).join(', ');
+      Alert.alert(added ? `${added}를 가져왔어요` : '새로 가져온 것이 없어요', skipped ? `이미 있는 ${skipped}는 건너뛰었어요.` : added ? undefined : '파일에서 일정을 찾지 못했어요. .ics 파일인지 확인해 주세요.');
     } catch (e) { Alert.alert('파일을 읽지 못했어요', e instanceof Error ? e.message : String(e)); }
   };
 
@@ -128,11 +137,12 @@ export default function Settings() {
           right={<Switch value={!!state.showLunar} onValueChange={setShowLunar} trackColor={{ true: t.primary }} />} />
       </Section>
 
-      <Section title="일정 공유">
+      <Section title="공유 · 가져오기">
         <Row icon="share-outline" label={`현재 보기 내보내기 (${shown.length}개)`} onPress={() => shareEvents(shown).catch((e) => Alert.alert('내보내지 못했어요', String(e)))} right={<Ionicons name="chevron-forward" size={18} color={t.faint} />} />
-        <Row icon="download-outline" label=".ics 파일 가져오기" onPress={doImport} last right={<Ionicons name="chevron-forward" size={18} color={t.faint} />} />
+        <Row icon="download-outline" label=".ics 파일 가져오기" onPress={doImport} right={<Ionicons name="chevron-forward" size={18} color={t.faint} />} />
+        <Row icon="archive-outline" label="백업 파일 보내기 (일정·메모 전체)" last onPress={() => { if (memoReady) shareBackup(state.events, memos).catch((e) => Alert.alert('내보내지 못했어요', String(e))); else Alert.alert('메모를 불러오지 못했어요', '앱을 완전히 닫았다가 다시 열어 주세요.'); }} right={<Ionicons name="chevron-forward" size={18} color={t.faint} />} />
       </Section>
-      <Text style={st.note}>일정 상세에서 친구 이메일을 추가하면, 구글 연결 시 구글 캘린더가 초대를 보내 공유돼요. 내보낸 .ics 파일은 메신저·메일로 보내면 받는 사람이 자기 캘린더로 열 수 있어요.</Text>
+      <Text style={st.note}>일정 상세에서 친구 이메일을 추가하면, 구글 연결 시 구글 캘린더가 초대를 보내 공유돼요. 내보낸 .ics 파일은 메신저·메일로 보내면 받는 사람이 자기 캘린더로 열 수 있어요. 메모는 백업 파일에만 들어가니, 백업 파일은 다른 사람에게 보내지 마세요.</Text>
 
       <AutoBackupSection events={state.events} />
 

@@ -25,6 +25,8 @@ interface Props {
   lunarOf: Map<string, LunarFull | null>;
   profiles: Profile[];
   onSelect: (d: Date) => void;
+  /** 칸마다 메모가 있으면 '1' (7글자) */
+  marks: string;
   /** 끌어 놓기 중 손가락이 올라가 있는 날짜 (강조) */
   hover?: Date | null;
 }
@@ -33,7 +35,7 @@ interface Props {
  * 한 주(7칸)를 그린다. 날짜 칸 위에 일정 막대를 겹쳐 놓는 구글 캘린더 월간 보기 방식.
  * 막대는 flex 비율로 폭을 나눠 (퍼센트 폭 대신) 안드로이드에서도 7칸이 정확히 맞는다.
  */
-export const WeekRow = React.memo(function WeekRow({ week, segs, maxLanes, height, month, sel, now, showLunar, lunarOf, profiles, onSelect, hover }: Props) {
+export const WeekRow = React.memo(function WeekRow({ week, segs, maxLanes, height, month, sel, now, showLunar, lunarOf, profiles, onSelect, marks, hover }: Props) {
   const t = useTheme();
   const s = useMemo(() => styles(t), [t]);
   const hidden = useMemo(() => hiddenPerDay(segs, maxLanes), [segs, maxLanes]);
@@ -57,7 +59,8 @@ export const WeekRow = React.memo(function WeekRow({ week, segs, maxLanes, heigh
           const count = segs.filter((x) => x.startCol <= i && x.endCol >= i).length;
           return (
             <Pressable key={i} style={[s.cell, isSel && s.cellSel, hover && sameDay(d, hover) && s.cellHover]} onPress={() => onSelect(d)}
-              accessibilityLabel={`${d.getMonth() + 1}월 ${d.getDate()}일${hol ? ` ${hol.name}` : ''}, 일정 ${count}개`}>
+              accessibilityLabel={`${d.getMonth() + 1}월 ${d.getDate()}일${hol ? ` ${hol.name}` : ''}, 일정 ${count}개${marks[i] === '1' ? ', 메모 있음' : ''}`}>
+              {marks[i] === '1' && <View style={[s.mark, out && { opacity: 0.5 }]} />}
               <View style={s.numRow}>
                 <View style={[s.num, isToday && { backgroundColor: t.primary }]}>
                   <Text style={[
@@ -117,6 +120,7 @@ const styles = (t: Theme) => StyleSheet.create({
   numRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, height: NUM_H, paddingTop: 2 },
   num: { minWidth: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   numT: { fontSize: 13, color: t.text, fontWeight: '500' },
+  mark: { position: 'absolute', top: 2, right: 3, width: 5, height: 5, borderRadius: 3, backgroundColor: t.primary },
   lunarT: { fontSize: 8.5, color: t.sub },
   lanes: { position: 'absolute', left: 0, right: 0 },
   lane: { flexDirection: 'row', height: LANE_H, marginBottom: 0 },

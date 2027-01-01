@@ -46,6 +46,28 @@ export function changeKind(m: Memo, kind: MemoKind, today: string): Memo {
   return fit({ ...m, kind, ...(m.kind === 'log' ? { date: undefined } : {}) }, today);
 }
 
+/** 편집 화면에서 종류를 바꾼다. 잘못 눌렀다 되돌리면 그 종류였을 때의 날짜·완료가 돌아오도록 stash 에 기억한다 */
+export function switchKind(m: Memo, kind: MemoKind, stash: Partial<Record<MemoKind, Pick<Memo, 'date' | 'done'>>>, today: string): Memo {
+  if (m.kind === kind) return m;
+  stash[m.kind] = { date: m.date, done: m.done };
+  const was = stash[kind];
+  return was ? fit({ ...m, kind, ...was }, today) : changeKind(m, kind, today);
+}
+
+/**
+ * 편집한 내용을 지금 저장된 것에 합친다. 편집하는 사이 밖에서 고친 항목은 살리고 여기서 바꾼 항목만 넣는다.
+ * base = 편집을 시작할 때(또는 마지막으로 저장했을 때)의 메모, 새 메모면 없음. 밖에서 지웠으면 null (되살리지 않는다)
+ */
+export function mergeEdit(cur: Memo | undefined, base: Memo | undefined, edit: Memo, today: string): Memo | null {
+  if (!base) return fit(edit, today);
+  if (!cur) return null;
+  const when = edit.kind !== base.kind || edit.date !== base.date;
+  return fit({
+    ...cur, updatedAt: edit.updatedAt, text: edit.text !== base.text ? edit.text : cur.text,
+    ...(when ? { kind: edit.kind, date: edit.date } : {}), ...(edit.done !== base.done ? { done: edit.done } : {}),
+  }, today);
+}
+
 export const toggleDone = (m: Memo, now = new Date()): Memo =>
   m.kind === 'log' ? m : { ...m, done: m.done ? undefined : now.toISOString(), updatedAt: now.toISOString() };
 

@@ -1,12 +1,12 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { R, Theme, useTheme } from '../../components/theme';
 import { Button, Pill, Row, Section } from '../../components/ui';
 import { dayKey } from '../../lib/dates';
-import { changeKind, dateLabel, keyToDate, KIND_LABEL, KINDS, MAX_TEXT, newMemo, toEventParams, toggleDone, type Memo, type MemoKind } from '../../lib/memo';
+import { dateLabel, keyToDate, KIND_LABEL, KINDS, MAX_TEXT, mergeEdit, newMemo, switchKind, toEventParams, toggleDone, type Memo, type MemoKind } from '../../lib/memo';
 import { useMemos } from '../../lib/memoStore';
 import { uid } from '../../lib/store';
 
@@ -36,23 +36,34 @@ function MemoForm() {
   const s = useMemo(() => styles(t), [t]);
   const insets = useSafeAreaInsets();
   const p = useLocalSearchParams<{ id: string; kind?: string; date?: string }>();
-  const { memos, saveMemo, deleteMemo } = useMemos();
+  const { memos, updateMemo, deleteMemo } = useMemos();
   const today = dayKey(new Date());
   const [orig] = useState(() => memos.find((m) => m.id === p.id));
   const [m, setM] = useState<Memo>(() => orig ?? newMemo(uid(), KINDS.includes(p.kind as MemoKind) ? (p.kind as MemoKind) : 'todo', '', new Date(),
     /^\d{4}-\d{2}-\d{2}$/.test(p.date ?? '') ? p.date : undefined));
   const [picking, setPicking] = useState(false);
 
+  /** 종류를 바꾸기 전의 날짜·완료 */
+  const stash = useRef({});
+  /** 마지막으로 저장한 상태: 화면의 값(edit)과 저장된 메모(base) */
+  const saved = useRef<{ edit?: Memo; base?: Memo }>({ edit: orig, base: orig });
   /** 바뀐 내용이 있으면 저장한다. 글을 모두 지운 채 닫으면 원래 메모를 그대로 둔다 */
   const keep = () => {
     const text = m.text.trim();
-    if (!text || (orig && m === orig)) return;
-    saveMemo({ ...m, text, updatedAt: new Date().toISOString() });
+    if (!text || m === saved.current.edit) return;
+    const edit = { ...m, text, updatedAt: new Date().toISOString() }, { base } = saved.current;
+    updateMemo(m.id, (cur) => mergeEdit(cur, base, edit, today));
+    saved.current = { edit: m, base: edit };
   };
   const last = useRef<(() => void) | null>(null);
   useEffect(() => { last.current = keep; });
   const handled = useRef(false);
-  useEffect(() => () => { if (!handled.current) last.current?.(); }, []);
+  // 닫힐 때, 그리고 앱이 뒤로 갈 때 저장한다 (뒤에 있는 동안 안드로이드가 앱을 끌 수 있다)
+  useEffect(() => {
+    const flush = () => { if (!handled.current) last.current?.(); };
+    const sub = AppState.addEventListener('change', (st) => { if (st !== 'active') flush(); });
+    return () => { sub.remove(); flush(); };
+  }, []);
 
   const save = () => {
     if (!m.text.trim()) return Alert.alert('내용을 적어 주세요');
@@ -79,7 +90,7 @@ function MemoForm() {
         <TextInput style={s.text} multiline placeholder="내용" placeholderTextColor={t.faint} value={m.text} maxLength={MAX_TEXT}
           onChangeText={(text) => setM((x) => ({ ...x, text }))} autoFocus={!orig} accessibilityLabel="메모 내용" />
         <Section title="종류">
-          <View style={s.wrap}>{KINDS.map((k) => <Pill key={k} text={KIND_LABEL[k]} on={m.kind === k} onPress={() => setM((x) => changeKind(x, k, today))} />)}</View>
+          <View style={s.wrap}>{KINDS.map((k) => <Pill key={k} text={KIND_LABEL[k]} on={m.kind === k} onPress={() => setM(switchKind(m, k, stash.current, today))} />)}</View>
         </Section>
         {m.kind === 'goal' ? (
           <Section>

@@ -13,6 +13,8 @@ type Ctx = {
   ready: boolean;
   failed: boolean;
   saveMemo(m: Memo): void;
+  /** 지금 저장된 메모(없으면 undefined)를 보고 새 값을 정한다. null 이면 바꾸지 않는다 */
+  updateMemo(id: string, f: (cur: Memo | undefined) => Memo | null): void;
   deleteMemo(id: string): void;
   importMemos(list: Memo[]): void;
 };
@@ -57,6 +59,10 @@ export function MemoProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<Ctx>(() => ({
     memos, ready: status === 'ready', failed: status === 'failed',
     saveMemo: (m) => setMemos((l) => (l.some((x) => x.id === m.id) ? l.map((x) => (x.id === m.id ? m : x)) : [...l, m])),
+    updateMemo: (id, f) => setMemos((l) => {
+      const at = l.findIndex((x) => x.id === id), next = f(l[at]);
+      return !next ? l : at < 0 ? [...l, next] : l.map((x, i) => (i === at ? next : x));
+    }),
     deleteMemo: (id) => setMemos((l) => (l.some((x) => x.id === id) ? l.filter((x) => x.id !== id) : l)),
     importMemos: (list) => setMemos((l) => mergeMemos(l, list).list),
   }), [memos, status]);

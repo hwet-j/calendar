@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Animated, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,13 +42,15 @@ export default function Home() {
   const [jumpOpen, setJumpOpen] = useState(false);
   // calendarapp://assistant 의 show 요청: /?date=YYYY-MM-DD 로 그 날짜를 연다
   const { date: dateParam } = useLocalSearchParams<{ date?: string }>();
+  const nav = useNavigation();
   useEffect(() => {
     const m = typeof dateParam === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateParam) : null;
     if (!m) return;
     const d = new Date(+m[1], +m[2] - 1, +m[3]);
     setCursor(new Date(d.getFullYear(), d.getMonth(), 1)); setSel(d);
-    router.setParams({ date: undefined }); // 위젯에서 같은 날짜를 다시 눌러도 열리게 지운다
-  }, [dateParam]);
+    // 위젯에서 같은 날짜를 다시 눌러도 열리게 지운다. 비서가 연 탭처럼 새로 얹힌 화면에서도 되도록 이 화면에 직접 보낸다
+    nav.setParams({ date: undefined } as never);
+  }, [dateParam, nav]);
   const { copyOn, move: moveEvt } = useEventActions();
   // ---- 일정 카드를 길게 눌러 끌어서 다른 날짜 칸에 놓기 (복사/이동 확인)
   const [drag, setDrag] = useState<Occurrence | null>(null);
